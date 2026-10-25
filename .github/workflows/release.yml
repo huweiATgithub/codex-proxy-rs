@@ -7,12 +7,8 @@ on:
         description: 'Tag to release, for example v0.1.0'
         required: true
         type: string
-      index_only:
-        description: 'Recover the index for an already public release without rebuilding'
-        type: boolean
-        default: false
       recover_latest:
-        description: 'Recover latest and the channel index for an already public stable release'
+        description: 'Recover latest for an already public stable release'
         type: boolean
         default: false
 
@@ -25,11 +21,11 @@ concurrency:
 
 env:
   REGISTRY: ghcr.io
-  IMAGE_NAME: zyycn/codex-proxy-rs
+  IMAGE_NAME: huweiatgithub/codex-proxy-rs
 
 jobs:
   release-info:
-    if: ${{ !inputs.index_only && !inputs.recover_latest }}
+    if: ${{ !inputs.recover_latest }}
     runs-on: ubuntu-26.04
     timeout-minutes: 10
     permissions:
@@ -377,7 +373,7 @@ jobs:
             org.opencontainers.image.title=Codex Proxy RS
             org.opencontainers.image.version=${{ needs.release-info.outputs.version }}
             org.opencontainers.image.revision=${{ needs.release-info.outputs.git_sha }}
-            org.opencontainers.image.source=https://github.com/zyycn/codex-proxy-rs
+            org.opencontainers.image.source=https://github.com/huweiATgithub/codex-proxy-rs
           tags: ${{ env.REGISTRY }}/${{ env.IMAGE_NAME }}:sha-${{ needs.release-info.outputs.git_sha }}-${{ matrix.arch }}
 
       - name: Verify exact app image digest
@@ -570,13 +566,6 @@ jobs:
           DIGEST: ${{ steps.manifest.outputs.digest }}
           RELEASE_ID: ${{ steps.release.outputs.id }}
         run: ruby .github/scripts/publish-release.rb
-
-      - name: Publish verified channels to main
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          VERSION: ${{ needs.release-info.outputs.version }}
-        run: ruby .github/scripts/published-channels.rb publish "$VERSION"
-
   recover-latest:
     if: inputs.recover_latest
     runs-on: ubuntu-26.04
@@ -601,20 +590,3 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.tag }}
         run: ruby .github/scripts/publish-release.rb recover-latest
-
-  recover-index:
-    needs: recover-latest
-    if: ${{ !cancelled() && (needs.recover-latest.result == 'success' || (inputs.index_only && !inputs.recover_latest)) }}
-    runs-on: ubuntu-26.04
-    concurrency:
-      group: release-publication
-      queue: max
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Verify public assets and publish channels to main
-        env:
-          GH_TOKEN: ${{ github.token }}
-          TAG: ${{ inputs.tag }}
-        run: ruby .github/scripts/published-channels.rb publish "$TAG"

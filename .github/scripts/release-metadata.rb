@@ -38,8 +38,9 @@ module ReleaseMetadata
 
   # 从触发工作流的提交核对 tag，允许分支前进后重试同一发行
   def self.tag_commit(tag, ref)
-    value = validate_branch(tag, ref)
+    value = release_version(tag)
     raise "Expected release tag v#{value}" unless tag == "v#{value}"
+    raise "Release #{tag} requires the patches/#{tag} branch" unless ref == "refs/heads/patches/#{tag}"
     commit = git('rev-parse', '--verify', "refs/tags/#{tag}^{commit}")
     raise "#{tag} is outside #{ref}" unless git('merge-base', commit, 'HEAD') == commit
     commit
@@ -97,7 +98,8 @@ module ReleaseMetadata
     validate_notes(value)
     entries = platforms
     docker, native = entries.partition { |entry| entry['docker'] == true }
-    previous = git('tag', '--list', 'v*', '--merged', 'HEAD').lines.map(&:strip).filter_map do |candidate|
+    # 补丁在各上游版本上重放，上一发行标签不一定是当前提交的祖先
+    previous = git('tag', '--list', 'v*').lines.map(&:strip).filter_map do |candidate|
       next unless candidate.delete_prefix('v').match?(SEMVER)
       key = sort_key(candidate)
       [key, candidate] if key < sort_key(value)
