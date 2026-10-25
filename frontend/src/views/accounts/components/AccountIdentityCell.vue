@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import type { AccountInsightIdentity } from '../composables/useAccountInsights'
 import type { Account } from '@/api'
 
 import { computed } from 'vue'
@@ -6,11 +7,12 @@ import { useI18n } from 'vue-i18n'
 
 import AccountPlanBadge from '@/components/account-plan-badge/index.vue'
 import { stablePresetVisualToneClass } from '@/utils/color'
+import { useAccountInsights } from '../composables/useAccountInsights'
 import { accountIdentityLabel } from '../utils/accountIdentity'
 import AccountSecondaryText from './AccountSecondaryText.vue'
 
-type AccountIdentity = Pick<Account, 'id' | 'email' | 'planType' | 'planTypeDisplay'>
-  & Partial<Pick<Account, 'accountId' | 'notes' | 'name' | 'authenticationKind' | 'upstream'>>
+type AccountIdentity = AccountInsightIdentity & Pick<Account, 'email' | 'planType' | 'planTypeDisplay'>
+  & Partial<Pick<Account, 'notes' | 'name' | 'capabilities' | 'upstream'>>
 
 const props = withDefaults(
   defineProps<{
@@ -18,15 +20,25 @@ const props = withDefaults(
     size?: 'md' | 'lg'
     showPlan?: boolean
     showNotes?: boolean
+    showSubscription?: boolean
+    metaSize?: 'xs' | 'sm'
   }>(),
   {
     size: 'md',
     showPlan: false,
     showNotes: false,
+    showSubscription: false,
+    metaSize: 'sm',
   },
 )
 
 const { t } = useI18n({ useScope: 'global' })
+const insights = useAccountInsights()
+const personalState = computed(() => insights.personalInfo(props.account))
+const personalInfo = computed(() => personalState.value.info)
+const subscription = computed(() => personalInfo.value?.subscription)
+const subscriptionVisible = computed(() => props.showSubscription && props.account.capabilities?.subscription)
+
 const emailText = computed(() => props.account.email?.trim())
 const displayTitle = computed(() => {
   const label = accountIdentityLabel(props.account)
@@ -76,7 +88,9 @@ const avatarToneClass = computed(() => {
         <span class="min-w-0 truncate text-z font-heavy text-z-text">
           {{ displayTitle }}
         </span>
-        <AccountPlanBadge v-if="showPlan" class="shrink-0" :upstream="account.upstream" :authentication-kind="account.authenticationKind" :plan-type="account.planType" :plan-type-display="account.planTypeDisplay" size="sm" />
+        <span v-if="showPlan" class="shrink-0" :class="showSubscription ? 'inline-flex max-w-1/2' : undefined">
+          <AccountPlanBadge :wrap="showSubscription" :upstream="account.upstream" :authentication-kind="account.authenticationKind" :plan-type="account.planType" :plan-type-display="account.planTypeDisplay" :size="metaSize" />
+        </span>
       </div>
       <AccountSecondaryText
         v-if="secondaryText"
@@ -84,6 +98,23 @@ const avatarToneClass = computed(() => {
         :label="visibleNotes ? t('accounts.identity.notes') : t('accounts.identity.email')"
         :class="secondaryClass"
       />
+      <div v-if="subscriptionVisible" class="mt-0.5 flex flex-wrap items-baseline gap-x-1.5 text-z-xs leading-4 text-z-text-tertiary">
+        <time v-if="subscription?.expiresAtDisplay" :datetime="subscription.expiresAt" class="tabular-nums text-z-text-secondary">
+          {{ subscription.expiresAtDisplay }}
+        </time>
+        <span v-else>{{ t('accounts.insights.expiryUnknown') }}</span>
+        <button
+          type="button"
+          class="shrink-0 cursor-pointer rounded-z-sm border-0 bg-z-fill-quaternary px-1.5 py-0.5 text-[10px] leading-3 text-z-link outline-none hover:bg-z-fill-tertiary focus-visible:ring-2 focus-visible:ring-z-control-outline disabled:cursor-wait disabled:opacity-60"
+          :aria-label="personalInfo ? t('accounts.insights.refreshSubscription') : t('accounts.insights.readSubscription')"
+          :aria-busy="personalState.loading"
+          :disabled="personalState.loading"
+          @click.stop="insights.loadPersonalInfo(account)"
+        >
+          {{ personalState.loading ? t('common.status.loading') : personalInfo ? t('accounts.insights.update') : t('accounts.insights.read') }}
+        </button>
+        <span v-if="personalState.error" role="status" class="text-[10px] text-z-warning-text">{{ personalInfo ? t('accounts.insights.updateFailed') : t('accounts.insights.readFailed') }}</span>
+      </div>
     </div>
   </div>
 </template>
