@@ -194,5 +194,6 @@ fn release(version: &str, build: &str) -> CodexDesktopRelease {
 }
 
 mod state;
+mod ua_catalog;
 
 mod release;

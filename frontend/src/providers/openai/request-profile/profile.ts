@@ -24,13 +24,39 @@ export interface CustomSelection {
   codexVersion?: string | null
 }
 
-export type ProfileSelection = PresetSelection | CustomSelection
+export interface CatalogEntry {
+  client: 'desktop' | 'cli' | 'exec'
+  environment: string
+  profile?: 'xterm-256color' | 'WindowsTerminal' | 'vscode' | 'herdr'
+  release: string
+  userAgent: string
+}
+
+export interface CatalogSelection {
+  mode: 'catalog'
+  versionMode: 'latest' | 'fixed'
+  entry: CatalogEntry
+}
+
+export type ProfileSelection = PresetSelection | CustomSelection | CatalogSelection
 
 export interface ProfileOptions {
   presets: ProfilePreset[]
   globalConfiguration: ProfileSelection
   maxVersionLag: number
   recognizedUserAgentPrefixes: string[]
+  catalog: {
+    entries: CatalogEntry[]
+    sources: {
+      source: 'desktop' | 'cli'
+      checkedAt: string | null
+      checkedAtDisplay: string | null
+      updatedAt: string | null
+      updatedAtDisplay: string | null
+      error: string | null
+    }[]
+    releaseLimit: number
+  }
 }
 
 export interface ProfilePreview extends RequestProfilePreview {
@@ -63,6 +89,6 @@ export function needsProfileInput(selection: ProfileSelection, options: ProfileO
     return !selection.userAgent.trim()
       || (needsCompanionHeaders(selection.userAgent, options) && (!selection.originator?.trim() || !selection.codexVersion?.trim()))
   }
-  return selection.versionMode === 'fixed' && (!selection.codexVersion
+  return !selection.mode && selection.versionMode === 'fixed' && (!selection.codexVersion
     || (selection.client === 'desktop' && (!selection.desktopVersion || !selection.desktopBuild)))
 }

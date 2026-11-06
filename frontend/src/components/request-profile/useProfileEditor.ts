@@ -34,7 +34,7 @@ export function useProfileEditor<
   }))
   const effective = computed(() => model.value ?? options.value?.globalConfiguration)
   const previewInput = computed(() => options.value && model.value !== undefined
-    ? { configuration: model.value, globalConfiguration: options.value.globalConfiguration }
+    ? { configuration: model.value, options: options.value }
     : undefined)
   const previewResult = shallowRef<{ input: NonNullable<typeof previewInput.value>, data: Preview }>()
   const preview = computed(() => {

@@ -16,6 +16,9 @@ defineProps<{
   preview?: RequestProfilePreview
   previewing: boolean
   needsInput: boolean
+  previewPolicy?: string
+  previewInputLabel?: string
+  hidePreviewUserAgent?: boolean
 }>()
 
 const { t } = useI18n({ useScope: 'global' })
@@ -56,7 +59,12 @@ const source = defineModel<string>({ required: true })
         :preview="preview"
         :previewing="previewing"
         :needs-version-input="needsInput"
-      />
+        :policy="previewPolicy"
+        :input-label="previewInputLabel"
+        :hide-user-agent="hidePreviewUserAgent"
+      >
+        <slot name="preview-details" />
+      </RequestProfilePreviewPanel>
     </div>
   </div>
 </template>
