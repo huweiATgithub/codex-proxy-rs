@@ -8,6 +8,9 @@ defineProps<{
   preview?: RequestProfilePreview
   previewing: boolean
   needsVersionInput: boolean
+  policy?: string
+  inputLabel?: string
+  hideUserAgent?: boolean
 }>()
 
 const { t } = useI18n({ useScope: 'global' })
@@ -15,7 +18,7 @@ const { t } = useI18n({ useScope: 'global' })
 
 <template>
   <p v-if="needsVersionInput" role="status" class="m-0 text-z-sm text-z-text-tertiary">
-    {{ t('settings.clientProfile.previewAfterFillingInVersion') }}
+    {{ inputLabel ?? t('settings.clientProfile.previewAfterFillingInVersion') }}
   </p>
   <div
     v-else-if="previewing || preview"
@@ -32,13 +35,14 @@ const { t } = useI18n({ useScope: 'global' })
       </div>
     </template>
     <template v-else-if="preview">
-      <code class="break-all text-z-sm text-z-text">{{ preview.userAgent }}</code>
+      <code v-if="!hideUserAgent" class="break-all text-z-sm text-z-text">{{ preview.userAgent }}</code>
+      <slot />
       <div class="flex flex-wrap items-end gap-x-3 gap-y-1">
         <p v-if="preview.error && preview.versionSource !== 'custom'" class="m-0 text-z-sm text-z-warning">
           {{ t('settings.clientProfile.updateFailedUseLastVersion') }}
         </p>
         <p class="m-0 ms-auto text-end text-z-xs text-z-text-tertiary">
-          {{ preview.versionSource === 'custom' ? t('settings.clientProfile.fixedIdentity') : t('settings.clientProfile.automaticUpdates') }}
+          {{ policy ?? (preview.versionSource === 'custom' ? t('settings.clientProfile.fixedIdentity') : t('settings.clientProfile.automaticUpdates')) }}
           <template v-if="preview.versionSource === 'official'">
             <template v-if="preview.versionLag">
               {{ t('settings.clientProfile.versionsBehind', { version: preview.versionLag }) }}

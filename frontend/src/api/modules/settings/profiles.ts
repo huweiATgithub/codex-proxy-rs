@@ -4,7 +4,7 @@ import request from '../../request'
 export interface RequestProfilePreview {
   source: 'global' | 'override'
   userAgent: string
-  versionSource: 'official' | 'custom'
+  versionSource: 'official' | 'custom' | 'catalog'
   verifiedAt: string | null
   verifiedAtDisplay: string | null
   checkedAt: string | null
@@ -29,5 +29,14 @@ export function previewRequestProfile<Preview>(provider: string, configuration: 
     data: { configuration },
     silent: true,
     ...options,
+  })
+}
+
+export function refreshOpenAiClientProfileCatalog<Options>(signal: AbortSignal | undefined) {
+  return request<Options>({
+    url: '/api/admin/settings/client-profiles/openai/refresh',
+    method: 'POST',
+    timeout: 135000,
+    signal,
   })
 }
