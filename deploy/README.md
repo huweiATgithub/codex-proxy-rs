@@ -887,7 +887,7 @@ docker compose -f deploy/compose.yaml build codex-proxy-rs
 
 Exp 只接受相同 `X.Y.Z` 的更高实验编号。跨实验线或从 exp 转至普通发行线，先备份，再将需要的业务数据迁至独立目标库。跨大版本的部署要求见[迁移冻结规则](../backend/migrations/README.md#冻结规则)
 
-更新器读取更新仓库 `main` 分支 `release/version.yaml` 的 `published`，再按精确标签检查公开 Release 的平台包与校验文件。自定义仓库须提供这三项。检查不需要 GitHub 令牌；遇到限流可稍后重试或从[发行页](https://github.com/zyycn/codex-proxy-rs/releases)手动下载
+更新器从更新仓库的公开 GitHub Release 列表选择通道内的最高版本，正式版与预发行标记须和标签一致。提示升级前按精确标签检查公开 Release 的平台包与校验文件。自定义仓库须提供公开发行和相应附件。检查不需要 GitHub 令牌；遇到限流可稍后重试或从[发行页](https://github.com/huweiATgithub/codex-proxy-rs/releases)手动下载
 
 ### 管理端在线更新
 

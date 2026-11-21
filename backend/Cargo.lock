@@ -989,7 +989,7 @@ dependencies = [
  "pathdiff",
  "serde_core",
  "winnow 1.0.3",
- "yaml-rust2 0.11.1",
+ "yaml-rust2",
 ]
 
 [[package]]
@@ -1883,7 +1883,6 @@ dependencies = [
  "tracing-subscriber",
  "uuid",
  "wiremock",
- "yaml-rust2 0.13.2",
 ]
 
 [[package]]
@@ -5706,17 +5705,6 @@ dependencies = [
  "arraydeque",
  "encoding_rs",
  "hashlink 0.11.1",
-]
-
-[[package]]
-name = "yaml-rust2"
-version = "0.13.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a8af4469040402b7fe43c26575bab9a3069f0717c4a2931ecf4fb8728ee4cec"
-dependencies = [
- "arraydeque",
- "encoding_rs",
- "hashlink 0.12.2",
 ]
 
 [[package]]
