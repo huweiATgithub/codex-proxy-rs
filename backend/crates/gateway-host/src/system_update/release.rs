@@ -195,8 +195,16 @@ pub(super) fn update_target_allowed(
     target: &semver::Version,
     selected: UpdateChannel,
 ) -> bool {
+    target.cmp_precedence(current).is_gt() && target_matches_channel(current, target, selected)
+}
+
+pub(super) fn target_matches_channel(
+    current: &semver::Version,
+    target: &semver::Version,
+    selected: UpdateChannel,
+) -> bool {
     use UpdateChannel::Experimental;
-    if current.major != target.major || !target.cmp_precedence(current).is_gt() {
+    if current.major != target.major {
         return false;
     }
     let (Some(current_channel), Some(target_channel)) =

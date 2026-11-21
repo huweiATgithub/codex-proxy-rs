@@ -3538,10 +3538,12 @@ Provider metadata 分别保留 `requestedServiceTier` 与 `upstreamServiceTier` 
 | --- | --- | --- | --- |
 | 通道发布了可安装的更高版本 | `true` | 通道发布版本 | 该版本的 Release 信息 |
 | 通道版本等于或低于当前版本 | `false` | 通道发布版本 | 该版本的 Release 信息，运行版本缺少公开说明时为空 |
+| 通道没有适用的发布版本 | `false` | `null` | 运行版本的 Release 信息，未找到时为空 |
 | 构建或部署配置不支持在线更新 | `false` | `null` | 为空，通过 `unsupportedReason` 返回原因 |
 | 发布信息检查失败 | `false` | `null` | 为空，通过 `warning` 返回原因 |
 
-`summaryOnly=true` 优先于 `refresh`，按发布索引检查版本，仅对更高候选核对公开 Release 和当前平台附件；`notes`、`releaseUrl` 为空。`updateSupported` 表示当前构建和部署配置是否支持在线更新，远端检查失败时仍保留此能力。GitHub 限流时，`retryAt` 为最早可重试的 RFC 3339 时间，`retryAtDisplay` 按部署时区展示；其他情况两者均为 `null`。
+`summaryOnly=true` 优先于 `refresh`，从公开 GitHub Release 列表选择版本，仅对更高候选核对精确 Release 和当前平台附件。`notes` 和 `releaseUrl` 为空。
+`updateSupported` 表示当前构建和部署配置是否支持在线更新，远端检查失败时仍保留此能力。GitHub 限流时，`retryAt` 为最早可重试的 RFC 3339 时间，`retryAtDisplay` 按部署时区展示，其他情况两者均为 `null`。
 普通查询缓存 20 分钟，手动刷新最短间隔为 60 秒；临时错误缓存 60 秒，限流按来源退避。
 目标变化须重新检查并确认。下载与校验见[在线更新](../deploy/README.md#管理端在线更新)
 
