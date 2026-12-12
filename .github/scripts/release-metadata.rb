@@ -123,7 +123,7 @@ module ReleaseMetadata
     raise "Release tag #{tag} does not match v#{value}" unless tag == "v#{value}"
     validate_notes(value)
     entries = platforms
-    docker, native = entries.partition { |entry| entry['docker'] == true }
+    docker = entries.select { |entry| entry['docker'] == true }
     {
       'tag' => tag,
       'version' => value,
@@ -131,8 +131,6 @@ module ReleaseMetadata
       'git_sha' => git('rev-parse', 'HEAD'),
       'platform_matrix' => JSON.generate('include' => entries),
       'docker_matrix' => JSON.generate('include' => docker),
-      'non_docker_matrix' => JSON.generate('include' => native),
-      'windows_matrix' => JSON.generate('include' => entries.select { |entry| entry['os'] == 'windows' }),
       'docker_platforms' => docker.map { |entry| entry['dockerPlatform'] }.join(','),
       'previous_tag' => previous_tag(value),
       'prerelease' => prerelease?(value),

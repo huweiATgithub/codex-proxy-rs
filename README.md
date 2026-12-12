@@ -38,7 +38,7 @@ A self-hosted AI gateway for Codex CLI, Claude Code, Grok Build, and Antigravity
 
 ## 快速开始
 
-在已安装 Docker Engine、Docker Compose Plugin、curl 和 OpenSSL 的 Linux amd64/arm64 主机上运行
+本 fork 发布 Linux amd64/arm64 安装包和镜像。运行以下命令需要 Docker Engine、Docker Compose Plugin、curl 和 OpenSSL
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patch/v3.69.1/deploy/install.sh -o install.sh && bash install.sh
@@ -46,7 +46,7 @@ curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patch/
 
 首次安装后，从部署主机访问 `http://127.0.0.1:8080`，用脚本输出的管理员账号和密码登录。按[客户端配置](deploy/README.md#客户端配置)添加上游账号、创建 Client Key 并接入客户端
 
-[安装脚本选项](deploy/README.md#安装脚本选项) · [macOS 发行包](https://github.com/zyycn/codex-proxy-rs/releases) · [Windows 安装](deploy/README.md#windows-二进制部署) · [已有部署升级](deploy/README.md#镜像升级与源码构建)
+[安装脚本选项](deploy/README.md#安装脚本选项) · [上游 macOS 发行包](https://github.com/zyycn/codex-proxy-rs/releases) · [Windows 安装](deploy/README.md#windows-二进制部署) · [已有部署升级](deploy/README.md#镜像升级与源码构建)
 
 ## 💗 赞助商
 
