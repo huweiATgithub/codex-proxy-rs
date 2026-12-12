@@ -10,9 +10,9 @@ import { useI18n } from 'vue-i18n'
 import AccountPlanBadge from '@/components/account-plan-badge/index.vue'
 import ProviderIconGroup from '@/components/ProviderIconGroup.vue'
 import { accountIdentityLabel } from '@/utils/accountIdentity'
+import { useAccountQuotaForecast } from '../../composables/useAccountQuotaForecast'
 import ForecastCapacity from './ForecastCapacity.vue'
 import ForecastSkeleton from './Skeleton.vue'
-import { useAccountQuotaForecast } from './useAccountQuotaForecast'
 
 const props = defineProps<{ account: Account }>()
 
@@ -25,7 +25,7 @@ const period = ref('weekly')
 const explanationOpen = ref(false)
 const explanationId = useId()
 const { report, loading, refreshing, refresh } = useAccountQuotaForecast(
-  toRef(() => props.account.id),
+  toRef(() => props.account),
   open,
   account => emit('accountUpdated', account),
 )
