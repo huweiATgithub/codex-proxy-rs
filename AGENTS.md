@@ -5,6 +5,7 @@
 | 任务 | 技能 |
 | --- | --- |
 | 需求评估、排障、开发、修复、代码审查、修改或审查常规文档或验收实现，含“看下这个 Issue”“改弹窗文案” | [cpr-dev-guide](.agents/skills/cpr-dev-guide/SKILL.md) |
+| Fork 补丁开发、修复、审查或移植 | [cpr-fork-patch](.agents/skills/cpr-fork-patch/SKILL.md)，同时执行 cpr-dev-guide |
 | 准备、创建、更新或审查 PR，回复讨论或处理审查意见 | [cpr-github-pr](.agents/skills/cpr-github-pr/SKILL.md)，涉及实现自审、PR 审查或修改代码与项目文档时叠加开发指南 |
 | 草拟、提交、补充或回复 Issue | [cpr-github-issue](.agents/skills/cpr-github-issue/SKILL.md) |
 | 独立网关插件开发、接入排查、审查、验收、构建、打包或分发 | [cpr-plugin-dev](.agents/skills/cpr-plugin-dev/SKILL.md)，仅构建、打包或分发已有插件时无需开发指南。只改宿主能力时仅走开发指南的插件分支 |
