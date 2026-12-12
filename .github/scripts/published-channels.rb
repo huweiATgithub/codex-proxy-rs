@@ -72,7 +72,7 @@ module PublishedChannels
 
     def check_unpublished(version)
       existing = find_release(version)
-      raise "Release v#{version} already public; use recover_latest or index_only" if existing && !existing.fetch('draft')
+      raise "Release v#{version} already public; use recover_latest" if existing && !existing.fetch('draft')
     end
 
     def publish(version)
