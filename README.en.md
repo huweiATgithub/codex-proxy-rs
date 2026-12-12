@@ -51,7 +51,7 @@ curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patche
 
 For remote clients, replace `http://127.0.0.1:8080` with your [public HTTPS URL](deploy/README.md#公网访问). See the [client configuration guide](deploy/README.md#客户端配置) for examples.
 
-[Installer options](deploy/README.md#安装脚本选项) · [macOS releases](https://github.com/zyycn/codex-proxy-rs/releases) · [Windows installation](deploy/README.md#windows-二进制部署) · [Upgrades](deploy/README.md#镜像升级与源码构建)
+[Installer options](deploy/README.md#安装脚本选项) · [Upstream macOS releases](https://github.com/zyycn/codex-proxy-rs/releases) · [Upstream Windows installation](deploy/README.md#windows-二进制部署) · [Upgrades](deploy/README.md#镜像升级与源码构建)
 
 ## 💗 Sponsors
 
