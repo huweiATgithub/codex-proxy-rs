@@ -32,7 +32,7 @@
 在已安装 Docker Engine、Docker Compose Plugin、curl 和 OpenSSL 的 Linux amd64/arm64 主机上运行
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zyycn/codex-proxy-rs/main/deploy/install.sh -o install.sh && bash install.sh
+curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patches/v3.67.0/deploy/install.sh -o install.sh && bash install.sh
 ```
 
 首次安装后，从部署主机访问 `http://127.0.0.1:8080`，用脚本输出的管理员账号和密码登录。按[客户端配置](deploy/README.md#客户端配置)添加上游账号、创建 Client Key 并接入客户端
