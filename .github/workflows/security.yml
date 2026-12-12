@@ -10,9 +10,13 @@ on:
   push:
     branches:
       - main
+      - 'patches/**'
+      - 'patch/v3.69.1'
   pull_request:
     branches:
       - main
+      - 'patches/**'
+      - 'patch/v3.69.1'
   schedule:
     - cron: '0 3 * * 1'
 

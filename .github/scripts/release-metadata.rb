@@ -38,8 +38,10 @@ module ReleaseMetadata
 
   # 从触发工作流的提交核对 tag，允许分支前进后重试同一发行
   def self.tag_commit(tag, ref)
-    value = validate_branch(tag, ref)
+    value = release_version(tag)
     raise "Expected release tag v#{value}" unless tag == "v#{value}"
+    branch = tag == 'v3.69.1' ? 'patch/v3.69.1' : "patches/#{tag}"
+    raise "Release #{tag} requires the #{branch} branch" unless ref == "refs/heads/#{branch}"
     commit = git('rev-parse', '--verify', "refs/tags/#{tag}^{commit}")
     raise "#{tag} is outside #{ref}" unless git('merge-base', commit, 'HEAD') == commit
     commit
@@ -100,10 +102,11 @@ module ReleaseMetadata
                                     '.[] | select(.draft == false) | [.tag_name, .prerelease] | @tsv')
     raise 'Failed to read published releases' unless status.success?
 
-    reachable = git('tag', '--list', 'v*', '--merged', 'HEAD').lines.map(&:strip)
+    # 补丁在各上游版本上重放，上一发行标签不一定是当前提交的祖先
+    local_tags = git('tag', '--list', 'v*').lines.map(&:strip)
     candidates = output.each_line.each_with_object([]) do |line, tags|
       tag, prerelease = line.chomp.split("\t")
-      next unless reachable.include?(tag) && tag.delete_prefix('v').match?(SEMVER) && !tag.include?('+')
+      next unless local_tags.include?(tag) && tag.delete_prefix('v').match?(SEMVER) && !tag.include?('+')
       next unless prerelease?(tag) == (prerelease == 'true') && sort_key(tag) < sort_key(value)
       tags << tag
     end
