@@ -37,7 +37,7 @@ Codex CLI、Claude Code、Grok Build、Antigravity を 1 つのゲートウェ�
 Docker Engine、Docker Compose プラグイン、curl、OpenSSL をインストールした Linux ホスト（amd64 または arm64）で、次のコマンドを実行します。
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zyycn/codex-proxy-rs/main/deploy/install.sh -o install.sh && bash install.sh
+curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patches/v3.69.0/deploy/install.sh -o install.sh && bash install.sh
 ```
 
 1. インストール先のホストで `http://127.0.0.1:8080` を開き、インストール完了時に表示された管理者のユーザー名とパスワードでログインします。

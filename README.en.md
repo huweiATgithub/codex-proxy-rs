@@ -37,7 +37,7 @@ Explore the [live dashboard](https://codex-proxy-rs.ainz.cc) with the [demo cred
 Run the installer on a Linux host (amd64 or arm64) with Docker Engine, the Docker Compose plugin, curl, and OpenSSL installed.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/zyycn/codex-proxy-rs/main/deploy/install.sh -o install.sh && bash install.sh
+curl -fsSL https://raw.githubusercontent.com/huweiATgithub/codex-proxy-rs/patches/v3.69.0/deploy/install.sh -o install.sh && bash install.sh
 ```
 
 1. Open `http://127.0.0.1:8080` on the host and sign in with the administrator credentials printed by the installer.
