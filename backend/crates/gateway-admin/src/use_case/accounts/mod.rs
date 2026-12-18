@@ -29,12 +29,13 @@ use crate::{
         client_keys::ClientKeyBudgetReference,
         observability::TimeRange,
         provider_credentials::{
-            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountPersonalInfo,
-            AccountRefreshResult, AccountUsageLookback, AccountUsagePeriod,
-            ConsumeProviderResetCredit, PrepareCredentialRefresh, ProviderModelCatalogDocument,
-            ProviderModels, ProviderProfileAvatar, ProviderQuota, ProviderQuotaReadRequest,
-            ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
-            ProviderResetCredits, QuotaLocalUsageAttribution,
+            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle,
+            AccountInsightObservation, AccountInsights, AccountPersonalInfo, AccountRefreshResult,
+            AccountUsageLookback, AccountUsagePeriod, ConsumeProviderResetCredit,
+            PrepareCredentialRefresh, ProviderModelCatalogDocument, ProviderModels,
+            ProviderProfileAvatar, ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest,
+            ProviderQuotaWindow, ProviderResetCreditResult, ProviderResetCredits,
+            QuotaLocalUsageAttribution,
         },
         quota_forecast::{
             AccountQuotaForecastReport, account_quota_forecasts, quota_forecast_source_window,
@@ -330,6 +331,13 @@ impl DefaultAccountsService {
         quotas
     }
 
+    async fn prune_orphan_account_insights(&self) {
+        // 按需查询回收孤儿观测；失败留待下次，不阻断上游信息读取
+        if let Err(error) = self.accounts.prune_orphan_account_insights().await {
+            tracing::warn!(error = %error, "orphan account insights cleanup failed");
+        }
+    }
+
     async fn load_account(
         &self,
         account_id: &ProviderAccountId,
@@ -535,6 +543,13 @@ impl DefaultAccountsService {
             .load_api_key_usage(std::slice::from_ref(&stored), std::slice::from_ref(&quota))
             .await?
             .remove(&stored.account.id);
+        let insights = self
+            .accounts
+            .load_account_insights(&[&stored.account])
+            .await
+            .map_err(|error| map_store_error(error, "account insights"))?
+            .remove(&stored.account.id)
+            .unwrap_or_default();
         let usage = resolve_account_usage(&quota, rolling_usage, api_key_usage, lookback);
         let schedule_duty = self
             .published
@@ -547,9 +562,9 @@ impl DefaultAccountsService {
                 )
             });
         Ok(self.directory_item(
-            account_id,
             stored,
-            Some(provider.as_ref()),
+            Some((account_id, provider.as_ref())),
+            insights,
             quota,
             usage,
             schedule_duty,
@@ -558,15 +573,15 @@ impl DefaultAccountsService {
 
     fn directory_item(
         &self,
-        account_id: &ProviderAccountId,
         mut stored: AccountPageItem,
-        provider: Option<&dyn ProviderAdmin>,
+        provider: Option<(&ProviderAccountId, &dyn ProviderAdmin)>,
+        insights: AccountInsights,
         quota: ProviderQuota,
         (usage, usage_period): SelectedUsage,
         schedule_duty: Option<ScheduleDuty>,
     ) -> AccountDirectoryItem {
         let (capabilities, daybreak) = provider
-            .map(|provider| {
+            .map(|(account_id, provider)| {
                 (
                     account_capabilities(
                         self.upstream_info.as_deref(),
@@ -586,6 +601,7 @@ impl DefaultAccountsService {
             platform_icon: stored.platform_icon,
             outbound_proxy_summary: stored.outbound_proxy_summary,
             protection_rules: stored.protection_rules,
+            insights,
             capacity: super::peer_link::upstream::account_capacity(
                 &stored.account,
                 stored.capacity,
@@ -699,6 +715,16 @@ impl AccountsService for DefaultAccountsService {
         self.attach_quota_local_usage(&page.items, &mut quotas)
             .await?;
         let mut api_key_usage = self.load_api_key_usage(&page.items, &quotas).await?;
+        let insight_accounts = page
+            .items
+            .iter()
+            .map(|item| &item.account)
+            .collect::<Vec<_>>();
+        let mut insights = self
+            .accounts
+            .load_account_insights(&insight_accounts)
+            .await
+            .map_err(|error| map_store_error(error, "account insights"))?;
         let published = self.published.snapshot_for_diagnostics();
         let mut items = Vec::with_capacity(page.items.len());
         for (mut item, quota) in page.items.into_iter().zip(quotas) {
@@ -721,10 +747,11 @@ impl AccountsService for DefaultAccountsService {
             item.capacity.used_slots = in_flight
                 .as_ref()
                 .map(|counts| counts.get(&item.account.id).copied().unwrap_or(0));
+            let account_insights = insights.remove(&item.account.id).unwrap_or_default();
             items.push(self.directory_item(
-                &id,
                 item,
-                provider.as_deref(),
+                provider.as_deref().map(|provider| (&id, provider)),
+                account_insights,
                 quota,
                 usage,
                 schedule_duty,
@@ -1212,7 +1239,9 @@ impl AccountsService for DefaultAccountsService {
         &self,
         account_id: &ProviderAccountId,
     ) -> Result<AccountPersonalInfo, AdminError> {
+        self.prune_orphan_account_insights().await;
         let (initial, provider) = self.provider_for_account(account_id).await?;
+        let observed_at = Utc::now();
         // 两项读取相互独立；不因其中一项失败而取消另一项，也不触发凭据或额度刷新
         let (profile, subscription) = futures::join!(
             provider.profile_statistics(account_id),
@@ -1220,23 +1249,47 @@ impl AccountsService for DefaultAccountsService {
         );
         let profile =
             profile.map_err(|error| map_provider_error(error, "provider profile statistics"));
-        let subscription = subscription
-            .map_err(|error| map_provider_error(error, "provider subscription"))
-            .ok()
-            .flatten();
-
         // 汇聚等待期间发生重新授权、换绑或删除时，不返回混合身份的数据
         let current = self.load_account(account_id).await?;
         if current.account.provider_kind != initial.account.provider_kind
+            || current.account.created_at != initial.account.created_at
             || current.account.credential_revision != initial.account.credential_revision
             || current.account.upstream_user_id != initial.account.upstream_user_id
             || current.account.upstream_account_id != initial.account.upstream_account_id
         {
             return Err(AdminError::conflict("账号身份已变化，请刷新信息后重试"));
         }
+        let (subscription, subscription_observed_at) = match subscription {
+            Ok(subscription) => {
+                if !self
+                    .accounts
+                    .observe_account_insight(
+                        &initial.account,
+                        observed_at,
+                        &AccountInsightObservation::Subscription(subscription.clone()),
+                    )
+                    .await
+                    .map_err(|error| map_store_error(error, "subscription observation"))?
+                {
+                    return Err(AdminError::conflict("账号或订阅信息已变化，请重新查询"));
+                }
+                (subscription, Some(observed_at))
+            }
+            Err(_) => self
+                .accounts
+                .load_account_insights(&[&current.account])
+                .await
+                .map_err(|error| map_store_error(error, "account insights"))?
+                .remove(&current.account.id)
+                .and_then(|insights| insights.subscription)
+                .map_or((None, None), |snapshot| {
+                    (snapshot.value, Some(snapshot.observed_at))
+                }),
+        };
         Ok(AccountPersonalInfo {
             profile,
             subscription,
+            subscription_observed_at,
         })
     }
 
@@ -1280,6 +1333,7 @@ impl AccountsService for DefaultAccountsService {
         context: &MutationContext,
         account_id: ProviderAccountId,
     ) -> Result<ProviderResetCredits, AdminError> {
+        self.prune_orphan_account_insights().await;
         let lock = self.reset_credit_lock(&account_id).await;
         let _guard = lock.lock().await;
         let credits = self
