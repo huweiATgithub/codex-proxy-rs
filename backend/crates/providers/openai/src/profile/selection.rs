@@ -383,6 +383,7 @@ impl CodexWireProfileState {
             "passthroughConfiguration": {"mode":"passthrough"},
             "maxVersionLag": MAX_VERSION_LAG,
             "recognizedUserAgentPrefixes": super::identity::USER_AGENT_PRODUCTS.map(|product| format!("{product}/")),
+            "catalog": self.catalog().snapshot(),
         }))
     }
 }
