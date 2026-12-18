@@ -30,6 +30,7 @@ import AccountProxyCell from './components/AccountProxyCell.vue'
 import AccountTableActions from './components/AccountTableActions.vue'
 import AccountUsagePanel from './components/AccountUsagePanel.vue'
 import { useAccountImportTasks } from './composables/useAccountImportTasks'
+import { provideAccountInsights } from './composables/useAccountInsights'
 import { useAccountMutations } from './composables/useAccountMutations'
 import { useAccountsQuery } from './composables/useAccountsQuery'
 import { useAccountsTable } from './composables/useAccountsTable'
@@ -50,6 +51,7 @@ const connectionTest = useTemplateRef('connectionTest')
 const editingAccount = shallowRef<Account>()
 const batchAccounts = shallowRef<Account[]>()
 const { visibleColumns, columnOptions, setColumnVisible, setColumnOrder, resetColumns } = useTableColumns(accountColumns, 'accounts')
+const planColumnVisible = computed(() => visibleColumns.value.some(column => column.key === 'planType'))
 const { width: tableWidth } = useElementSize(useTemplateRef<HTMLElement>('tableArea'))
 const tableColumns = computed(() => {
   const columns = visibleColumns.value
@@ -94,6 +96,8 @@ const {
   handlePageSizeChange,
   handleSortChange,
 } = useAccountsQuery()
+
+provideAccountInsights(accounts)
 
 const {
   groups,
@@ -273,7 +277,7 @@ const {
             </template>
 
             <template #identity="{ row }">
-              <AccountIdentityCell :account="row" :schedule-duty="row.scheduleDuty" :daybreak="row.daybreak" show-notes />
+              <AccountIdentityCell :account="row" :schedule-duty="row.scheduleDuty" :daybreak="row.daybreak" show-notes :show-plan="!planColumnVisible" show-subscription meta-size="xs" />
             </template>
 
             <template #provider="{ row }">
