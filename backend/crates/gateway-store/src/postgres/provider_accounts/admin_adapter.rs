@@ -240,13 +240,27 @@ impl AccountStore for PgAdminAccountStore {
         &self,
         account_id: &CoreProviderAccountId,
     ) -> AdminStoreResult<Option<AccountRecord>> {
+        Ok(self
+            .load_account_records(std::slice::from_ref(account_id))
+            .await?
+            .pop())
+    }
+
+    async fn load_account_records(
+        &self,
+        account_ids: &[CoreProviderAccountId],
+    ) -> AdminStoreResult<Vec<AccountRecord>> {
+        let ids = account_ids
+            .iter()
+            .map(CoreProviderAccountId::as_str)
+            .collect::<Vec<_>>();
         self.accounts
-            .list_provider_account_summaries(None, true, Some(&[account_id.as_str()]), None)
+            .list_provider_account_summaries(None, true, Some(&ids), None)
             .await
             .map_err(|error| admin_store_error(ENTITY, error))?
-            .pop()
+            .into_iter()
             .map(admin_account_record)
-            .transpose()
+            .collect()
     }
 
     async fn load_accounts_in_enabled_groups(
@@ -277,6 +291,26 @@ impl AccountStore for PgAdminAccountStore {
                     postgres_unavailable("check account existence", source),
                 )
             })
+    }
+
+    async fn prune_orphan_account_insights(&self) -> AdminStoreResult<()> {
+        super::insights::prune(&self.pool).await
+    }
+
+    async fn load_account_insights(
+        &self,
+        accounts: &[&AccountRecord],
+    ) -> AdminStoreResult<BTreeMap<String, AccountInsights>> {
+        super::insights::load(&self.pool, accounts).await
+    }
+
+    async fn observe_account_insight(
+        &self,
+        account: &AccountRecord,
+        observed_at: DateTime<Utc>,
+        observation: &AccountInsightObservation,
+    ) -> AdminStoreResult<bool> {
+        super::insights::observe(&self.pool, account, observed_at, observation).await
     }
 
     async fn list_plugin_accounts(
@@ -517,11 +551,11 @@ impl AccountStore for PgAdminAccountStore {
         .await
     }
 
-    async fn load_quota_forecast_history(
+    async fn load_quota_forecast_histories(
         &self,
-        window: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<gateway_admin::model::quota_forecast::QuotaForecastHistory> {
-        super::quota::load_history(&self.pool, &self.query_budget, window).await
+        windows: &[AccountUsageWindowQuery],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::quota_forecast::QuotaForecastHistory>> {
+        super::quota::load_history(&self.pool, &self.query_budget, windows).await
     }
 
     async fn credential_details(

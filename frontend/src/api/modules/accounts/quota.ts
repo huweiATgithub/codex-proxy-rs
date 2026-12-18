@@ -36,11 +36,18 @@ export interface AccountQuotaResponse {
   account: Account
 }
 
-export function getAccountQuotaForecast(data: AccountIdParam, options: RequestOptions = {}) {
-  return request<AccountQuotaForecastResponse>({
+type AccountQuotaForecastResult
+  = | { accountId: string, report: AccountQuotaForecastResponse }
+    | { accountId: string, error: string }
+
+export function getAccountQuotaForecasts(data: { accountIds: string[] }, options: RequestOptions = {}) {
+  return request<AccountQuotaForecastResult[]>({
     url: '/api/admin/accounts/quota-forecast',
-    method: 'GET',
-    params: data,
+    method: 'POST',
+    // fetch 适配器同步准备请求头，避免 XHR 异步读 Cookie 后等待整表渲染
+    adapter: 'fetch',
+    data,
+    retry: true,
     ...options,
   })
 }

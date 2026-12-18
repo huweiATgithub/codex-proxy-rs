@@ -1264,6 +1264,20 @@ impl AccountStore for UnusedStore {
         Err(unavailable("account"))
     }
 
+    async fn load_account_records(
+        &self,
+        ids: &[ProviderAccountId],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::accounts::AccountRecord>> {
+        Ok(self
+            .account
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|item| ids.iter().any(|id| id.as_str() == item.account.id))
+            .map(|item| item.account.clone())
+            .collect())
+    }
+
     async fn account_exists(&self, id: &str) -> AdminStoreResult<bool> {
         Ok(self
             .account
@@ -1271,6 +1285,31 @@ impl AccountStore for UnusedStore {
             .expect("account")
             .as_ref()
             .is_some_and(|account| account.account.id == id))
+    }
+
+    async fn prune_orphan_account_insights(&self) -> AdminStoreResult<()> {
+        Ok(())
+    }
+
+    async fn load_account_insights(
+        &self,
+        _: &[&gateway_admin::model::accounts::AccountRecord],
+    ) -> AdminStoreResult<
+        std::collections::BTreeMap<
+            String,
+            gateway_admin::model::provider_credentials::AccountInsights,
+        >,
+    > {
+        Ok(Default::default())
+    }
+
+    async fn observe_account_insight(
+        &self,
+        _: &gateway_admin::model::accounts::AccountRecord,
+        _: chrono::DateTime<chrono::Utc>,
+        _: &gateway_admin::model::provider_credentials::AccountInsightObservation,
+    ) -> AdminStoreResult<bool> {
+        Err(unavailable("account insights"))
     }
 
     async fn list_plugin_accounts(
@@ -1374,10 +1413,10 @@ impl AccountStore for UnusedStore {
         unreachable!("测试不读取历史额度文档")
     }
 
-    async fn load_quota_forecast_history(
+    async fn load_quota_forecast_histories(
         &self,
-        _: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<gateway_admin::model::quota_forecast::QuotaForecastHistory> {
+        _: &[AccountUsageWindowQuery],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::quota_forecast::QuotaForecastHistory>> {
         Err(unavailable("quota forecast history"))
     }
 

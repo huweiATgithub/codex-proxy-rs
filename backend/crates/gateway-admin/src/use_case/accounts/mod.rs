@@ -1,5 +1,6 @@
 //! 统一账号目录与原生 Provider 分派
 
+mod forecast;
 mod reset_credit_automation;
 
 use std::{
@@ -29,17 +30,15 @@ use crate::{
         client_keys::ClientKeyBudgetReference,
         observability::TimeRange,
         provider_credentials::{
-            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle, AccountPersonalInfo,
-            AccountRefreshResult, AccountUsageLookback, AccountUsagePeriod,
-            ConsumeProviderResetCredit, PrepareCredentialRefresh, ProviderModelCatalogDocument,
-            ProviderModels, ProviderProfileAvatar, ProviderQuota, ProviderQuotaReadRequest,
-            ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
-            ProviderResetCredits, QuotaLocalUsageAttribution,
+            AccountDirectoryItem, AccountDirectoryPage, AccountExportBundle,
+            AccountInsightObservation, AccountInsights, AccountPersonalInfo, AccountRefreshResult,
+            AccountUsageLookback, AccountUsagePeriod, ConsumeProviderResetCredit,
+            PrepareCredentialRefresh, ProviderModelCatalogDocument, ProviderModels,
+            ProviderProfileAvatar, ProviderQuota, ProviderQuotaReadRequest, ProviderQuotaRequest,
+            ProviderQuotaWindow, ProviderResetCreditResult, ProviderResetCredits,
+            QuotaLocalUsageAttribution,
         },
-        quota_forecast::{
-            AccountQuotaForecastReport, account_quota_forecasts, quota_forecast_source_window,
-        },
-        quota_forecast::{QuotaForecastPoint, select_forecast_sample},
+        quota_forecast::AccountQuotaForecastReport,
     },
     ports::{
         provider::{AccountFactsChange, ProviderAdmin, ProviderAdminRegistry},
@@ -122,7 +121,18 @@ pub trait AccountsService: Send + Sync {
     async fn quota_forecast(
         &self,
         account_id: &ProviderAccountId,
-    ) -> Result<AccountQuotaForecastReport, AdminError>;
+    ) -> Result<AccountQuotaForecastReport, AdminError> {
+        self.quota_forecasts(std::slice::from_ref(account_id))
+            .await?
+            .pop()
+            .ok_or_else(|| AdminError::internal("缺少额度预测结果"))?
+    }
+
+    /// 结果按请求顺序返回，单个账号不可用不影响同页其他账号
+    async fn quota_forecasts(
+        &self,
+        account_ids: &[ProviderAccountId],
+    ) -> Result<Vec<Result<AccountQuotaForecastReport, AdminError>>, AdminError>;
 
     async fn devices(
         &self,
@@ -347,6 +357,13 @@ impl DefaultAccountsService {
         quotas
     }
 
+    async fn prune_orphan_account_insights(&self) {
+        // 按需查询回收孤儿观测；失败留待下次，不阻断上游信息读取
+        if let Err(error) = self.accounts.prune_orphan_account_insights().await {
+            tracing::warn!(error = %error, "orphan account insights cleanup failed");
+        }
+    }
+
     async fn load_account(
         &self,
         account_id: &ProviderAccountId,
@@ -552,6 +569,13 @@ impl DefaultAccountsService {
             .load_api_key_usage(std::slice::from_ref(&stored), std::slice::from_ref(&quota))
             .await?
             .remove(&stored.account.id);
+        let insights = self
+            .accounts
+            .load_account_insights(&[&stored.account])
+            .await
+            .map_err(|error| map_store_error(error, "account insights"))?
+            .remove(&stored.account.id)
+            .unwrap_or_default();
         let usage = resolve_account_usage(&quota, rolling_usage, api_key_usage, lookback);
         let schedule_duty = self
             .published
@@ -564,9 +588,9 @@ impl DefaultAccountsService {
                 )
             });
         Ok(self.directory_item(
-            account_id,
             stored,
-            Some(provider.as_ref()),
+            Some((account_id, provider.as_ref())),
+            insights,
             quota,
             usage,
             schedule_duty,
@@ -575,15 +599,15 @@ impl DefaultAccountsService {
 
     fn directory_item(
         &self,
-        account_id: &ProviderAccountId,
         mut stored: AccountPageItem,
-        provider: Option<&dyn ProviderAdmin>,
+        provider: Option<(&ProviderAccountId, &dyn ProviderAdmin)>,
+        insights: AccountInsights,
         quota: ProviderQuota,
         (usage, usage_period): SelectedUsage,
         schedule_duty: Option<ScheduleDuty>,
     ) -> AccountDirectoryItem {
         let (capabilities, daybreak) = provider
-            .map(|provider| {
+            .map(|(account_id, provider)| {
                 (
                     account_capabilities(
                         self.upstream_info.as_deref(),
@@ -603,6 +627,7 @@ impl DefaultAccountsService {
             platform_icon: stored.platform_icon,
             outbound_proxy_summary: stored.outbound_proxy_summary,
             protection_rules: stored.protection_rules,
+            insights,
             capacity: super::peer_link::upstream::account_capacity(
                 &stored.account,
                 stored.capacity,
@@ -716,6 +741,16 @@ impl AccountsService for DefaultAccountsService {
         self.attach_quota_local_usage(&page.items, &mut quotas)
             .await?;
         let mut api_key_usage = self.load_api_key_usage(&page.items, &quotas).await?;
+        let insight_accounts = page
+            .items
+            .iter()
+            .map(|item| &item.account)
+            .collect::<Vec<_>>();
+        let mut insights = self
+            .accounts
+            .load_account_insights(&insight_accounts)
+            .await
+            .map_err(|error| map_store_error(error, "account insights"))?;
         let published = self.published.snapshot_for_diagnostics();
         let mut items = Vec::with_capacity(page.items.len());
         for (mut item, quota) in page.items.into_iter().zip(quotas) {
@@ -738,10 +773,11 @@ impl AccountsService for DefaultAccountsService {
             item.capacity.used_slots = in_flight
                 .as_ref()
                 .map(|counts| counts.get(&item.account.id).copied().unwrap_or(0));
+            let account_insights = insights.remove(&item.account.id).unwrap_or_default();
             items.push(self.directory_item(
-                &id,
                 item,
-                provider.as_deref(),
+                provider.as_deref().map(|provider| (&id, provider)),
+                account_insights,
                 quota,
                 usage,
                 schedule_duty,
@@ -1108,121 +1144,11 @@ impl AccountsService for DefaultAccountsService {
             .collect())
     }
 
-    async fn quota_forecast(
+    async fn quota_forecasts(
         &self,
-        account_id: &ProviderAccountId,
-    ) -> Result<AccountQuotaForecastReport, AdminError> {
-        let (stored, provider) = self.provider_for_account(account_id).await?;
-        if !provider
-            .account_capabilities(account_id, &stored.account.authentication_kind)
-            .quota_forecast
-        {
-            return Err(AdminError::invalid("该账号不支持额度预测"));
-        }
-        let quota = super::peer_link::upstream::read_quota(
-            self.upstream_info.as_deref(),
-            provider.as_ref(),
-            &stored.account,
-            ProviderQuotaRequest {
-                account_id: account_id.clone(),
-                refresh: false,
-                rolling_usage: None,
-            },
-        )
-        .await
-        .map_err(|error| map_provider_error(error, "forecast quota snapshot"))?;
-        let now = Utc::now();
-        let mut samples = Vec::new();
-        let mut selected_keys = BTreeSet::new();
-        for period in [AccountUsagePeriod::Weekly, AccountUsagePeriod::Monthly] {
-            let Some((window, _)) = quota_forecast_source_window(&quota, period) else {
-                continue;
-            };
-            // 缺少一个周期时两个结果会复用同一窗口，只查询一次历史快照
-            if !selected_keys.insert(window.key.as_str()) {
-                continue;
-            }
-            let (Some(mut query), Some(observed), Some(percent)) = (
-                quota_usage_window(account_id.as_str(), window),
-                quota.observed_at,
-                window.used_percent,
-            ) else {
-                continue;
-            };
-            let reset_at = query.range.end;
-            let window_duration = reset_at - query.range.start;
-            query.range.start = query.range.start.max(stored.account.created_at);
-            if query.range.start >= observed
-                || observed > now
-                || now >= query.range.end
-                || !percent.is_finite()
-                || !(0.0..=100.0).contains(&percent)
-            {
-                continue;
-            }
-            query.range.end = observed;
-            let history = self
-                .accounts
-                .load_quota_forecast_history(&query)
-                .await
-                .map_err(|error| map_store_error(error, "forecast paired usage"))?;
-            let mut points = Vec::new();
-            let mut plan_changed = false;
-            for point in history.points {
-                let Some(fact) =
-                    provider.quota_forecast_observation(&point.provider_observation, window)
-                else {
-                    continue;
-                };
-                let (Some(current_plan), Some(previous_plan)) =
-                    (quota.plan_type.as_deref(), fact.plan_type.as_deref())
-                else {
-                    continue;
-                };
-                let Some(start) = fact.reset_at.checked_sub_signed(window_duration) else {
-                    continue;
-                };
-                if point.completed_at >= observed
-                    || point.started_at < query.range.start
-                    || point.completed_at < start
-                    || point.completed_at >= fact.reset_at
-                {
-                    continue;
-                }
-                if !current_plan.eq_ignore_ascii_case(previous_plan) {
-                    points.clear();
-                    plan_changed = true;
-                    continue;
-                }
-                points.push(QuotaForecastPoint {
-                    started_at: point.started_at,
-                    observed_at: point.completed_at,
-                    reset_at: fact.reset_at,
-                    used_percent: fact.used_percent,
-                    usage: point.usage,
-                });
-            }
-            let sample = select_forecast_sample(
-                window.key.clone(),
-                query.range.start,
-                QuotaForecastPoint {
-                    started_at: observed,
-                    observed_at: observed,
-                    reset_at,
-                    used_percent: percent,
-                    usage: history.usage,
-                },
-                points,
-                history.pending_request_count,
-                plan_changed,
-            );
-            samples.push(sample);
-        }
-        Ok(AccountQuotaForecastReport {
-            account_id: account_id.to_string(),
-            generated_at: now,
-            forecasts: account_quota_forecasts(&quota, stored.account.created_at, now, &samples),
-        })
+        account_ids: &[ProviderAccountId],
+    ) -> Result<Vec<Result<AccountQuotaForecastReport, AdminError>>, AdminError> {
+        forecast::load(self, account_ids).await
     }
 
     async fn devices(
@@ -1254,7 +1180,9 @@ impl AccountsService for DefaultAccountsService {
         &self,
         account_id: &ProviderAccountId,
     ) -> Result<AccountPersonalInfo, AdminError> {
+        self.prune_orphan_account_insights().await;
         let (initial, provider) = self.provider_for_account(account_id).await?;
+        let observed_at = Utc::now();
         // 两项读取相互独立；不因其中一项失败而取消另一项，也不触发凭据或额度刷新
         let (profile, subscription) = futures::join!(
             provider.profile_statistics(account_id),
@@ -1262,23 +1190,47 @@ impl AccountsService for DefaultAccountsService {
         );
         let profile =
             profile.map_err(|error| map_provider_error(error, "provider profile statistics"));
-        let subscription = subscription
-            .map_err(|error| map_provider_error(error, "provider subscription"))
-            .ok()
-            .flatten();
-
         // 汇聚等待期间发生重新授权、换绑或删除时，不返回混合身份的数据
         let current = self.load_account(account_id).await?;
         if current.account.provider_kind != initial.account.provider_kind
+            || current.account.created_at != initial.account.created_at
             || current.account.credential_revision != initial.account.credential_revision
             || current.account.upstream_user_id != initial.account.upstream_user_id
             || current.account.upstream_account_id != initial.account.upstream_account_id
         {
             return Err(AdminError::conflict("账号身份已变化，请刷新信息后重试"));
         }
+        let (subscription, subscription_observed_at) = match subscription {
+            Ok(subscription) => {
+                if !self
+                    .accounts
+                    .observe_account_insight(
+                        &initial.account,
+                        observed_at,
+                        &AccountInsightObservation::Subscription(subscription.clone()),
+                    )
+                    .await
+                    .map_err(|error| map_store_error(error, "subscription observation"))?
+                {
+                    return Err(AdminError::conflict("账号或订阅信息已变化，请重新查询"));
+                }
+                (subscription, Some(observed_at))
+            }
+            Err(_) => self
+                .accounts
+                .load_account_insights(&[&current.account])
+                .await
+                .map_err(|error| map_store_error(error, "account insights"))?
+                .remove(&current.account.id)
+                .and_then(|insights| insights.subscription)
+                .map_or((None, None), |snapshot| {
+                    (snapshot.value, Some(snapshot.observed_at))
+                }),
+        };
         Ok(AccountPersonalInfo {
             profile,
             subscription,
+            subscription_observed_at,
         })
     }
 
@@ -1322,6 +1274,7 @@ impl AccountsService for DefaultAccountsService {
         context: &MutationContext,
         account_id: ProviderAccountId,
     ) -> Result<ProviderResetCredits, AdminError> {
+        self.prune_orphan_account_insights().await;
         let lock = self.reset_credit_lock(&account_id).await;
         let _guard = lock.lock().await;
         let credits = self

@@ -517,7 +517,7 @@ async fn quota_forecast_carries_unsampled_usage_between_document_points() {
 }
 
 #[tokio::test]
-async fn quota_forecast_summaries_match_source_during_moves_deletes_and_rebuilds() {
+async fn quota_forecast_batch_matches_source_during_moves_deletes_and_rebuilds() {
     use crate::postgres::drain_analytics;
     use gateway_admin::model::quota_forecast::QuotaForecastHistory;
 
@@ -545,7 +545,8 @@ async fn quota_forecast_summaries_match_source_during_moves_deletes_and_rebuilds
     let start = chrono::DateTime::parse_from_rfc3339("2026-09-01T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
-    for index in 0..200 {
+    // 首轮超过小队列阈值，投影后只变动三条记录，分别覆盖两种待投影读取路径
+    for index in 0..300 {
         seed_model_request(
             &database.pool,
             ModelRequestSeed {
@@ -613,20 +614,33 @@ async fn quota_forecast_summaries_match_source_during_moves_deletes_and_rebuilds
                 end: start + TimeDelta::hours(10),
             },
         },
+        AccountUsageWindowQuery {
+            models: None,
+            account_id: "acct_forecast_moved".to_owned(),
+            key: "before_completion".to_owned(),
+            range: TimeRange {
+                start,
+                end: start + TimeDelta::hours(10) - TimeDelta::microseconds(1),
+            },
+        },
     ];
     let mut source = Vec::new();
     for query in &queries {
         source.push(store.load_quota_forecast_history(query).await.unwrap());
     }
     drain_analytics(&database.pool).await;
-    for (query, expected) in queries.iter().zip(&source) {
-        assert_same(
-            &store.load_quota_forecast_history(query).await.unwrap(),
-            expected,
-        );
+    let summaries = store.load_quota_forecast_histories(&queries).await.unwrap();
+    assert_eq!(summaries.len(), source.len());
+    for (actual, expected) in summaries.iter().zip(&source) {
+        assert_same(actual, expected);
     }
-    sqlx::query("update model_requests set provider_account_ref='acct_forecast_moved',started_at=$1,completed_at=$1+interval '1 second',total_tokens=1234,cost_amount=2.5 where id='forecast_projection_72'")
-        .bind(start+TimeDelta::minutes(40)).execute(&database.pool).await.unwrap();
+    // 点数请求在窗口起点开始，完成时应计入排除数，前一微秒仍在等待
+    sqlx::query("update model_requests set provider_account_ref='acct_forecast_moved',started_at=$1,completed_at=$2,total_tokens=1234,cost_amount=2.5 where id='forecast_projection_72'")
+        .bind(start)
+        .bind(queries[2].range.end)
+        .execute(&database.pool)
+        .await
+        .unwrap();
     sqlx::query("delete from model_requests where id='forecast_projection_47'")
         .execute(&database.pool)
         .await
@@ -636,28 +650,27 @@ async fn quota_forecast_summaries_match_source_during_moves_deletes_and_rebuilds
         .execute(&database.pool)
         .await
         .unwrap();
-    let mut pending = Vec::new();
-    for query in &queries {
-        pending.push(store.load_quota_forecast_history(query).await.unwrap());
-    }
+    let pending = store.load_quota_forecast_histories(&queries).await.unwrap();
+    assert_eq!(pending.len(), queries.len());
     assert_eq!(pending[2].usage.request_count, 0);
     assert_eq!(pending[2].usage.tokens, 0);
     assert_eq!(pending[2].usage.excluded_request_count, 1);
+    assert_eq!(pending[2].pending_request_count, 0);
+    assert_eq!(pending[3].usage.excluded_request_count, 0);
+    assert_eq!(pending[3].pending_request_count, 1);
     drain_analytics(&database.pool).await;
-    for (query, expected) in queries.iter().zip(&pending) {
-        assert_same(
-            &store.load_quota_forecast_history(query).await.unwrap(),
-            expected,
-        );
+    let summaries = store.load_quota_forecast_histories(&queries).await.unwrap();
+    assert_eq!(summaries.len(), pending.len());
+    for (actual, expected) in summaries.iter().zip(&pending) {
+        assert_same(actual, expected);
     }
     // 显式重建中的区间由窄事实接管，发布后仍与同一源结果一致
     sqlx::query("insert into request_analytics_pending_buckets(bucket_start,oldest_pending_at) select distinct date_bin(interval '15 minutes',started_at,timestamptz '2000-01-01 UTC'),now() from request_analytics_facts")
         .execute(&database.pool).await.unwrap();
-    for (query, expected) in queries.iter().zip(&pending) {
-        assert_same(
-            &store.load_quota_forecast_history(query).await.unwrap(),
-            expected,
-        );
+    let summaries = store.load_quota_forecast_histories(&queries).await.unwrap();
+    assert_eq!(summaries.len(), pending.len());
+    for (actual, expected) in summaries.iter().zip(&pending) {
+        assert_same(actual, expected);
     }
     drain_analytics(&database.pool).await;
     for (query, expected) in queries.iter().zip(&pending) {

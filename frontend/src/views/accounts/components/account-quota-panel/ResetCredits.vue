@@ -7,11 +7,11 @@ import { AlertTriangle, RefreshCw, TicketCheck } from '@lucide/vue'
 import { computed, shallowRef, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { dialogBusyProps } from '@/utils/dialog'
+import { useAccountResetCredits } from '../../composables/useAccountResetCredits'
 import AccountQuotaCredits from './Credits.vue'
 import QuotaActionButton from './QuotaActionButton.vue'
 import ResetCreditAutomation from './ResetCreditAutomation.vue'
 import UsageLimits from './UsageLimits.vue'
-import { useAccountResetCredits } from './useAccountResetCredits'
 
 const props = defineProps<{
   account: Account
@@ -43,7 +43,7 @@ const {
   cancelConsume,
   confirmConsume,
 } = useAccountResetCredits({
-  accountId: () => props.account.id,
+  account: () => props.account,
   capabilities: () => props.account.capabilities,
   onConsumed: (accountId) => {
     if (props.account.id === accountId)
@@ -98,7 +98,8 @@ const countLabel = computed(() => {
 watch(panelOpen, (isOpen) => {
   if (isOpen) {
     confirmation.value = null
-    void loadCredits()
+    if (!hasSnapshot.value)
+      void loadCredits()
     return
   }
   if (showConfirm.value)

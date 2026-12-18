@@ -29,9 +29,11 @@ import AccountExpandButton from './components/AccountExpandButton.vue'
 import AccountFilters from './components/AccountFilters.vue'
 import AccountOverviewCards from './components/AccountOverviewCards.vue'
 import AccountProxyCell from './components/AccountProxyCell.vue'
+import AccountSubscription from './components/AccountSubscription.vue'
 import AccountTableActions from './components/AccountTableActions.vue'
 import AccountUsagePanel from './components/AccountUsagePanel.vue'
 import { useAccountImportTasks } from './composables/useAccountImportTasks'
+import { provideAccountInsights } from './composables/useAccountInsights'
 import { useAccountMutations } from './composables/useAccountMutations'
 import { useAccountsQuery } from './composables/useAccountsQuery'
 import { useAccountsTable } from './composables/useAccountsTable'
@@ -54,6 +56,7 @@ const usageSortButton = computed(() => usageHeading.value?.closest('button'))
 const editingAccount = shallowRef<Account>()
 const batchAccounts = shallowRef<Account[]>()
 const { visibleColumns, columnOptions, setColumnVisible, setColumnOrder, resetColumns } = useTableColumnSettings(accountColumns, 'accounts')
+const planColumnVisible = computed(() => visibleColumns.value.some(column => column.key === 'planType'))
 const { width: tableWidth } = useElementSize(useTemplateRef<HTMLElement>('tableArea'))
 const tableColumns = computed(() => {
   const columns = visibleColumns.value
@@ -99,6 +102,8 @@ const {
   handlePageSizeChange,
   handleSortChange,
 } = useAccountsQuery()
+
+provideAccountInsights(accounts, () => visibleColumns.value.some(column => column.key === 'usage'))
 
 const {
   groups,
@@ -242,7 +247,9 @@ const {
             </template>
 
             <template #identity="{ row }">
-              <AccountIdentityCell :account="row" :schedule-duty="row.scheduleDuty" :daybreak="row.daybreak" show-notes />
+              <AccountIdentityCell :account="row" :schedule-duty="row.scheduleDuty" :daybreak="row.daybreak" show-notes :show-plan="!planColumnVisible" compact-plan>
+                <AccountSubscription v-if="row.capabilities.subscription" :account="row" />
+              </AccountIdentityCell>
             </template>
 
             <template #provider="{ row }">

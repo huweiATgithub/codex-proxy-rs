@@ -505,8 +505,40 @@ impl AccountStore for UnavailableStore {
         Err(unavailable("account"))
     }
 
+    async fn load_account_records(
+        &self,
+        _: &[ProviderAccountId],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::accounts::AccountRecord>> {
+        Err(unavailable("account"))
+    }
+
     async fn account_exists(&self, _: &str) -> AdminStoreResult<bool> {
         Err(unavailable("account"))
+    }
+
+    async fn prune_orphan_account_insights(&self) -> AdminStoreResult<()> {
+        Err(unavailable("account insights cleanup"))
+    }
+
+    async fn load_account_insights(
+        &self,
+        _: &[&gateway_admin::model::accounts::AccountRecord],
+    ) -> AdminStoreResult<
+        std::collections::BTreeMap<
+            String,
+            gateway_admin::model::provider_credentials::AccountInsights,
+        >,
+    > {
+        Err(unavailable("account insights"))
+    }
+
+    async fn observe_account_insight(
+        &self,
+        _: &gateway_admin::model::accounts::AccountRecord,
+        _: chrono::DateTime<chrono::Utc>,
+        _: &gateway_admin::model::provider_credentials::AccountInsightObservation,
+    ) -> AdminStoreResult<bool> {
+        Err(unavailable("account insights"))
     }
 
     async fn list_plugin_accounts(
@@ -558,10 +590,10 @@ impl AccountStore for UnavailableStore {
         unreachable!("测试不读取历史额度文档")
     }
 
-    async fn load_quota_forecast_history(
+    async fn load_quota_forecast_histories(
         &self,
-        _: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<gateway_admin::model::quota_forecast::QuotaForecastHistory> {
+        _: &[AccountUsageWindowQuery],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::quota_forecast::QuotaForecastHistory>> {
         Err(unavailable("quota forecast history"))
     }
 
