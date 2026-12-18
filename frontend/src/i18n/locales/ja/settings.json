@@ -63,7 +63,6 @@
       "installationSeedPlaceholder": "空欄で上流アカウントのインストール ID を使用",
       "invalidInstallationSeed": "ハイフン付きの UUID を入力してください",
       "clientDefault": "クライアントの既定値",
-      "useCustomUserAgent": "カスタムユーザーエージェントを使用",
       "cliEntry": "CLI の起動方法",
       "coreDefaultIdentity": "Core · 既定の識別情報",
       "tuiInteractiveTerminal": "TUI · 対話型ターミナル",
@@ -97,7 +96,36 @@
       "grokCliVersion": "Grok CLI バージョン",
       "forExample": "例）1.0.13",
       "clientIdentity": "クライアント識別情報",
-      "identityDescription": "上流に送信するクライアント識別情報を設定します"
+      "identityDescription": "上流に送信するクライアント識別情報を設定します",
+      "catalog": {
+        "sourceError": "{source}：{error}",
+        "followLatest": "最新の取得済み識別情報に追従",
+        "fixedReleaseIdentity": "リリースの識別情報を固定",
+        "configurationMode": "クライアント識別情報の設定方法",
+        "presetMode": "バージョンプリセット",
+        "catalogMode": "リリースカタログ",
+        "customMode": "カスタム",
+        "refresh": "カタログを更新",
+        "empty": "利用可能なリリースがありません。カタログを更新するか、カスタムユーザーエージェントを入力してください",
+        "refreshFailed": "更新に失敗したため、前回のカタログを使用します：{error}",
+        "previewAfterUserAgent": "ユーザーエージェントを入力するとプレビューできます",
+        "customize": "この識別情報をカスタマイズ",
+        "latestRelease": "{release} · 取得済みの最新版",
+        "savedRelease": "{release} · 保存済み",
+        "client": "クライアント",
+        "environment": "実行環境",
+        "release": "リリースバージョン",
+        "followLatestAutomatically": "最新の取得済み識別情報に自動で追従",
+        "currentRelease": "現在のリリースバージョン",
+        "desktopReleaseHelp": "Desktop アプリのバージョンです。内蔵の Core バージョンは下に表示されます",
+        "notChecked": "リリースカタログ未確認",
+        "collectedAt": "{updatedAtDisplay} に取得"
+      },
+      "custom": {
+        "headersRequired": "関連するリクエストヘッダーを識別できません。クライアントの originator と Core バージョンを入力してください",
+        "originator": "クライアントの originator",
+        "coreVersionPlaceholder": "例）0.158.0"
+      }
     },
     "pricing": {
       "multiplier": "倍率",

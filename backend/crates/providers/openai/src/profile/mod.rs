@@ -7,6 +7,7 @@ pub mod desktop_artifact;
 pub mod identity;
 pub mod platform_release;
 pub mod selection;
+pub mod ua_catalog;
 
 mod release;
 mod state;
