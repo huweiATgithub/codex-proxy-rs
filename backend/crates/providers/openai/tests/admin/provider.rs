@@ -112,6 +112,30 @@ async fn custom_identity_preview_and_dashboard_share_the_exact_request_profile()
     assert_eq!(preview.expose_to_provider()["userAgent"], user_agent);
     assert_eq!(dashboard.user_agent, user_agent);
     assert_eq!(dashboard.product, "codex_exec");
+    for mode in ["latest", "fixed"] {
+        let catalog = OpaqueProviderData::new(
+            json!({
+                "mode": "catalog", "versionMode": mode, "entry": {
+                    "client": "exec", "environment": "linux-ubuntu-x64",
+                    "release": "0.156.1", "userAgent": user_agent,
+                }
+            })
+            .as_object()
+            .unwrap()
+            .clone(),
+        );
+        let profile = provider.configured_wire_profile(&catalog).unwrap();
+        assert_eq!(profile.user_agent, user_agent);
+        assert_eq!(
+            profile
+                .attributes
+                .iter()
+                .find(|a| a.key == "version_policy")
+                .map(|a| a.value.as_str()),
+            Some(mode)
+        );
+        assert!(profile.release.is_none());
+    }
     assert_eq!(dashboard.version, "0.156.1");
     assert!(dashboard.verified_at.is_none());
     assert!(dashboard.release.is_none());
@@ -160,17 +184,55 @@ async fn installation_seed_is_optional_and_validated_only_for_key_profiles() {
     }
     let doc =
         |value: serde_json::Value| OpaqueProviderData::new(value.as_object().unwrap().clone());
-    let global = doc(json!({"mode": "custom", "userAgent": "codex-tui/2.0.0"}));
     let key = doc(json!({"inherit":{"installationSeed":id}}));
-    let preview = provider
-        .preview_key_client_profile(&key, Some(&global))
-        .unwrap()
-        .into_inner();
-    assert_eq!(preview["userAgent"], "codex-tui/2.0.0");
-    assert_eq!(
-        preview["configuration"]["installationSeed"],
-        id.to_lowercase()
-    );
+    for configuration in [
+        json!({"mode": "custom", "userAgent": "codex-tui/2.0.0"}),
+        json!({"mode":"catalog","versionMode":"latest","entry":{
+            "client":"cli","environment":"linux-ubuntu-x64","release":"0.156.1",
+            "userAgent":"codex-tui/0.156.1 (Ubuntu 24.4.0; x86_64) xterm-256color (codex-tui; 0.156.1)"
+        }}),
+    ] {
+        let global = doc(configuration.clone());
+        let expected = provider.preview_client_profile(&global).unwrap();
+        if configuration["mode"] == "custom" {
+            assert_eq!(
+                expected.expose_to_provider()["userAgent"],
+                "codex-tui/2.0.0"
+            );
+        }
+        let preview = provider
+            .preview_key_client_profile(&key, Some(&global))
+            .unwrap()
+            .into_inner();
+        assert_eq!(
+            preview["userAgent"],
+            expected.expose_to_provider()["userAgent"]
+        );
+        assert_eq!(
+            preview["configuration"]["installationSeed"],
+            id.to_lowercase()
+        );
+        let mut independent = configuration;
+        independent["installationSeed"] = json!(id);
+        let independent = doc(independent);
+        assert_eq!(
+            provider
+                .preview_key_client_profile(&independent, None)
+                .unwrap()
+                .into_inner(),
+            preview
+        );
+        assert!(provider.preview_client_profile(&independent).is_err());
+        assert!(provider.preview_client_profile(&key).is_err());
+        assert!(
+            provider
+                .preview_key_client_profile(
+                    &doc(json!({"inherit":{"userAgent":"other"}})),
+                    Some(&global)
+                )
+                .is_err()
+        );
+    }
     let options = provider.client_profile_options().unwrap();
     let pass = doc(options.expose_to_provider()["passthroughConfiguration"].clone());
     let preview = provider
@@ -195,15 +257,6 @@ async fn installation_seed_is_optional_and_validated_only_for_key_profiles() {
             .preview_client_profile(&doc(json!({"mode":"passthrough","userAgent":"other"})))
             .is_err()
     );
-    assert!(provider.preview_client_profile(&key).is_err());
-    assert!(
-        provider
-            .preview_key_client_profile(
-                &doc(json!({"inherit":{"userAgent":"other"}})),
-                Some(&global)
-            )
-            .is_err()
-    );
 }
 
 #[tokio::test]
@@ -220,7 +273,7 @@ async fn openai_bundle_exposes_one_core_provider_and_drains_worker_contributions
     assert_eq!(bundle.core.clone().name(), "openai");
     assert_eq!(bundle.admin.provider_kind().as_str(), "openai");
     let contributions = std::mem::take(&mut bundle.workers);
-    assert_eq!(contributions.len(), 8);
+    assert_eq!(contributions.len(), 9);
     assert!(
         contributions
             .iter()
@@ -248,6 +301,7 @@ async fn openai_bundle_exposes_one_core_provider_and_drains_worker_contributions
     };
     assert_eq!(schedule.interval(), APPCAST_POLL_INTERVAL);
     for (owner, interval) in [
+        ("openai-ua-catalog", Duration::from_secs(24 * 60 * 60)),
         ("openai-cli-release", APPCAST_POLL_INTERVAL),
         ("openai-platform-desktop-release", APPCAST_POLL_INTERVAL),
         ("openai", Duration::from_secs(30)),

@@ -72,6 +72,7 @@ pub(crate) struct OpenAiAdminProvider {
     catalog: Arc<CodexCredentialCatalogService>,
     websocket_pool: Arc<CodexWebSocketPool>,
     desktop_release: CodexDesktopReleaseStatus,
+    ua_catalog: Arc<crate::profile::ua_catalog::UaCatalogService>,
 }
 
 pub(crate) struct OpenAiAdminServices {
@@ -80,6 +81,7 @@ pub(crate) struct OpenAiAdminServices {
     pub(crate) profile_statistics: Arc<CodexCredentialProfileService>,
     pub(crate) quota: Arc<CodexCredentialQuotaService>,
     pub(crate) catalog: Arc<CodexCredentialCatalogService>,
+    pub(crate) ua_catalog: Arc<crate::profile::ua_catalog::UaCatalogService>,
 }
 
 impl OpenAiAdminProvider {
@@ -103,6 +105,7 @@ impl OpenAiAdminProvider {
             catalog: services.catalog,
             websocket_pool,
             desktop_release,
+            ua_catalog: services.ua_catalog,
         }
     }
 
@@ -302,6 +305,12 @@ impl ProviderAdmin for OpenAiAdminProvider {
         &self.provider_kind
     }
 
+    async fn refresh_client_profiles(&self) -> Result<(), ProviderAdminError> {
+        // 各来源的失败状态随目录返回，其他来源和上次成功记录仍可使用
+        let _ = self.ua_catalog.refresh().await;
+        Ok(())
+    }
+
     fn plan_type_display(&self, plan_type: &str) -> Option<String> {
         // Pro 三档沿用管理端短名，其余已知套餐使用 Codex /status 的名称
         let display = match plan_type.to_ascii_lowercase().as_str() {
@@ -391,15 +400,13 @@ impl ProviderAdmin for OpenAiAdminProvider {
         use crate::profile::identity::RequestProfileSelection;
         use crate::profile::selection::{ClientKind, ClientPlatform, VersionMode};
         let selection = RequestProfileSelection::parse(configuration).ok()?;
-        let profile = selection.resolve(&self.profile).ok()?;
-        if profile.passthrough {
+        let Some(version_mode) = selection.version_mode() else {
             return Some(DashboardWireProfile::passthrough(
                 self.provider_kind.as_str(),
             ));
-        }
-        let custom = selection
-            .preset()
-            .is_none_or(|preset| preset.version_mode == VersionMode::Fixed);
+        };
+        let profile = selection.resolve(&self.profile).ok()?;
+        let custom = version_mode == VersionMode::Fixed;
         let release = selection.preset().and_then(|selection| {
             let (checked_at, error) = self.profile.client_release_status(
                 selection.client,

@@ -58,7 +58,7 @@ export function useProfileEditor<
   // 透传时只在表单中保留草稿或默认值，预览和校验仍使用实际选择。
   const fieldSelection = computed(() => effective.value ?? props.draft ?? (options.value && editor.defaultSelection(options.value)))
   const previewInput = computed(() => options.value && effective.value && model.value !== undefined
-    ? { configuration: model.value, globalConfiguration: options.value.globalConfiguration }
+    ? { configuration: model.value, options: options.value }
     : undefined)
   const previewResult = shallowRef<{ input: NonNullable<typeof previewInput.value>, data: Preview | PassthroughProfilePreview }>()
   const currentPreview = computed(() => {
