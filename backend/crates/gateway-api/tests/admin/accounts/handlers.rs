@@ -9,6 +9,92 @@ use tower::ServiceExt as _;
 
 use super::super::{AdminTestFixture, AdminTestState};
 
+#[tokio::test]
+async fn account_quota_preserves_reset_instants_and_unknown_times_across_timezones() {
+    use chrono::{DateTime, Utc};
+    use gateway_admin::model::provider_credentials::{
+        ProviderQuota, ProviderQuotaWindow, ProviderQuotaWindowRole, QuotaLocalUsageAttribution,
+    };
+
+    for zone in ["UTC", "Asia/Kathmandu", "America/New_York"] {
+        let zone = zone
+            .parse::<gateway_core::time::DeploymentTimeZone>()
+            .unwrap();
+        let fixture = AdminTestFixture::with_timezone(zone).await;
+        fixture.auth.insert_session("valid-session");
+        let now = Utc::now();
+        *fixture.account.lock().unwrap() = Some(quota_account(true, "oauth"));
+        for reset_at in [
+            Some("2026-10-18T16:45:30Z".parse::<DateTime<Utc>>().unwrap()),
+            None,
+        ] {
+            *fixture.provider_quota.lock().unwrap() = Some(ProviderQuota {
+                shift_usage: None,
+                paused_windows: Vec::new(),
+                upstream: None,
+                plan_type: None,
+                plan_type_display: None,
+                observed_at: Some(now),
+                refresh_token_expires_at: None,
+                windows: vec![ProviderQuotaWindow {
+                    upstream: None,
+                    key: "weekly".to_owned(),
+                    group: "shortTerm".to_owned(),
+                    label: "周额度".to_owned(),
+                    limit_id: None,
+                    limit_name: None,
+                    role: Some(ProviderQuotaWindowRole::Secondary),
+                    local_usage_attribution: QuotaLocalUsageAttribution::Unavailable,
+                    window_seconds: Some(7 * 86_400),
+                    used_percent: None,
+                    reset_at,
+                    limit_reached: false,
+                    local_usage: None,
+                    provider_data: None,
+                }],
+                credits: None,
+                limit_reached: false,
+                provider_data: None,
+            });
+            let response = admin::accounts::router::<AdminTestState>()
+                .with_state(fixture.state())
+                .oneshot(
+                    Request::builder()
+                        .uri("/api/admin/accounts")
+                        .header("x-request-id", "req_quota_reset_timezone")
+                        .header(header::COOKIE, "cpr_session=valid-session")
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            let status = response.status();
+            let body = to_bytes(response.into_body(), 32768).await.unwrap();
+            assert_eq!(status, StatusCode::OK, "{}", String::from_utf8_lossy(&body));
+            let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
+            let window = &value["data"]["items"][0]["quota"]["windows"][0];
+            match reset_at {
+                Some(reset_at) => {
+                    assert_eq!(
+                        DateTime::parse_from_rfc3339(window["resetAt"].as_str().unwrap())
+                            .unwrap()
+                            .to_utc(),
+                        reset_at
+                    );
+                    assert_eq!(
+                        window["resetAtDisplay"],
+                        zone.local(reset_at).format("%Y-%m-%d %H:%M:%S").to_string()
+                    );
+                }
+                None => {
+                    assert!(window["resetAt"].is_null());
+                    assert_eq!(window["resetAtDisplay"], "—");
+                }
+            }
+        }
+    }
+}
+
 fn quota_account(
     enabled: bool,
     authentication_kind: &str,
@@ -110,6 +196,23 @@ async fn quota_operations_match_account_list_capabilities() {
             forecast,
         )
         .await;
+        let batch = request(
+            "/api/admin/accounts/quota-forecast",
+            Some(r#"{"accountIds":["acct_missing","acct_cooldown"]}"#),
+            ok,
+        )
+        .await;
+        assert_eq!(batch[0]["accountId"], "acct_missing");
+        assert!(batch[0]["error"].is_string());
+        assert!(batch[0].get("report").is_none());
+        assert_eq!(batch[1]["accountId"], "acct_cooldown");
+        if forecast == rejected {
+            assert!(batch[1]["error"].is_string());
+            assert!(batch[1].get("report").is_none());
+        } else {
+            assert_eq!(batch[1]["report"]["forecasts"], report["forecasts"]);
+            assert!(batch[1].get("error").is_none());
+        }
         if forecast == ok {
             assert_eq!(report["accountId"], "acct_cooldown");
             for (index, period) in ["weekly", "monthly"].into_iter().enumerate() {
@@ -971,6 +1074,53 @@ async fn quota_forecast_requires_admin_and_valid_account_query() {
         let value: serde_json::Value = serde_json::from_slice(&body).unwrap();
         assert!(value["data"].is_null());
         assert!(value["message"].is_string());
+    }
+}
+
+#[tokio::test]
+async fn quota_forecast_batch_requires_admin_and_distinct_ids_within_one_page() {
+    use serde_json::json;
+    let fixture = AdminTestFixture::new().await;
+    fixture.auth.insert_session("valid-session");
+    let app = admin::router::<AdminTestState>().with_state(fixture.state());
+    let ids = (0..=200).map(|i| format!("acct_{i}")).collect::<Vec<_>>();
+    for (authenticated, body, expected) in [
+        (
+            false,
+            json!({"accountIds":["acct_test"]}),
+            StatusCode::UNAUTHORIZED,
+        ),
+        (true, json!({"accountIds":[]}), StatusCode::BAD_REQUEST),
+        (
+            true,
+            json!({"accountIds":["acct_test","bad"]}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            true,
+            json!({"accountIds":["acct_test","acct_test"]}),
+            StatusCode::BAD_REQUEST,
+        ),
+        (
+            true,
+            json!({"accountIds":["acct_test"],"refresh":true}),
+            StatusCode::UNPROCESSABLE_ENTITY,
+        ),
+        (true, json!({"accountIds":ids}), StatusCode::BAD_REQUEST),
+        (true, json!({"accountIds":&ids[..200]}), StatusCode::OK),
+    ] {
+        let mut request = Request::post("/api/admin/accounts/quota-forecast")
+            .header("x-request-id", "req_forecast_batch")
+            .header(header::CONTENT_TYPE, "application/json");
+        if authenticated {
+            request = request.header(header::COOKIE, "cpr_session=valid-session");
+        }
+        let response = app
+            .clone()
+            .oneshot(request.body(Body::from(body.to_string())).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(response.status(), expected);
     }
 }
 

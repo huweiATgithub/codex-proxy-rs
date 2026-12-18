@@ -23,12 +23,14 @@ const props = withDefaults(
     daybreak?: Account['daybreak']
     showAvatar?: boolean
     showPlan?: boolean
+    compactPlan?: boolean
     showNotes?: boolean
   }>(),
   {
     size: 'md',
     showAvatar: true,
     showPlan: false,
+    compactPlan: false,
     showNotes: false,
   },
 )
@@ -98,7 +100,7 @@ const avatarToneClass = computed(() => {
       </ZTooltip>
     </div>
     <div class="min-w-0 flex-1">
-      <div class="flex min-w-0 items-center gap-x-2 gap-y-1" :class="{ 'max-sm:flex-wrap': showPlan }">
+      <div class="flex min-w-0 items-center gap-x-2 gap-y-1" :class="{ 'max-sm:flex-wrap': showPlan, '@max-md/table:flex-wrap': compactPlan }">
         <span class="min-w-0 truncate text-z font-heavy text-z-text">
           {{ displayTitle }}
         </span>
@@ -117,7 +119,9 @@ const avatarToneClass = computed(() => {
             <DaybreakFlags :tiers="daybreak" explain />
           </template>
         </ZTooltip>
-        <AccountPlanBadge v-if="showPlan" class="shrink-0" :upstream="account.upstream" :authentication-kind="account.authenticationKind" :plan-type="account.planType" :plan-type-display="account.planTypeDisplay" size="sm" />
+        <span v-if="showPlan" class="shrink-0" :class="compactPlan ? 'inline-flex max-w-1/2 @max-md/table:max-w-full' : undefined">
+          <AccountPlanBadge :wrap="compactPlan" :upstream="account.upstream" :authentication-kind="account.authenticationKind" :plan-type="account.planType" :plan-type-display="account.planTypeDisplay" :size="compactPlan ? 'xs' : 'sm'" />
+        </span>
       </div>
       <AccountSecondaryText
         v-if="secondaryText"
@@ -125,6 +129,7 @@ const avatarToneClass = computed(() => {
         :label="visibleNotes ? t('accounts.identity.notes') : t('accounts.identity.email')"
         :class="secondaryClass"
       />
+      <slot />
     </div>
   </div>
 </template>

@@ -16,7 +16,7 @@ use crate::model::{
         SetAccountGroupEnabled, UpdateAccountGroup,
     },
     accounts::{
-        AccountListQuery, AccountPage, AccountPageItem, AccountRuntimeSnapshot,
+        AccountListQuery, AccountPage, AccountPageItem, AccountRecord, AccountRuntimeSnapshot,
         AccountUpdateResult, AccountUsage, AccountUsageWindowQuery, AccountUsageWindowResult,
         AccountsUpdateResult, BatchUpdateAccounts, DeleteAccounts, UpdateAccount,
     },
@@ -37,9 +37,10 @@ use crate::model::{
         UsageSummaryObservation,
     },
     provider_credentials::{
-        AuthorizationCommit, CredentialDetails, CredentialExportScope, CredentialImportCommit,
-        CredentialImportResult, CredentialMutationResult, CredentialRotationCommit,
-        PluginAccountListQuery, PluginAccountPage, ProviderExportCredentialInput,
+        AccountInsightObservation, AccountInsights, AuthorizationCommit, CredentialDetails,
+        CredentialExportScope, CredentialImportCommit, CredentialImportResult,
+        CredentialMutationResult, CredentialRotationCommit, PluginAccountListQuery,
+        PluginAccountPage, ProviderExportCredentialInput,
     },
     quota_forecast::QuotaForecastHistory,
     settings::{AdminApiKey, AdminApiKeyMutation, ReplaceRuntimeSettings, RuntimeSettings},
@@ -130,6 +131,23 @@ pub struct AccountListContext<'a> {
 pub trait AccountStore:
     super::reset_credit_automation::ResetCreditAutomationStore + Send + Sync
 {
+    /// 回收已不存在的账号世代所留下的辅助信息，不修改上游账号或配置 revision
+    async fn prune_orphan_account_insights(&self) -> AdminStoreResult<()>;
+
+    /// 批量读取与传入账号身份一致的辅助信息，不访问 Provider
+    async fn load_account_insights(
+        &self,
+        accounts: &[&AccountRecord],
+    ) -> AdminStoreResult<BTreeMap<String, AccountInsights>>;
+
+    /// 仅提交凭据版本仍匹配且不早于已有观测的结果，不推进配置 revision
+    async fn observe_account_insight(
+        &self,
+        account: &AccountRecord,
+        observed_at: DateTime<Utc>,
+        observation: &AccountInsightObservation,
+    ) -> AdminStoreResult<bool>;
+
     /// 插件回调按授权 Provider/账号在数据库过滤后做稳定 cursor 分页
     async fn list_plugin_accounts(
         &self,
@@ -185,6 +203,12 @@ pub trait AccountStore:
         account_id: &gateway_core::account::ProviderAccountId,
     ) -> AdminStoreResult<Option<crate::model::accounts::AccountRecord>>;
 
+    /// 只读指定账号的记录，缺失的 ID 不在结果中
+    async fn load_account_records(
+        &self,
+        account_ids: &[gateway_core::account::ProviderAccountId],
+    ) -> AdminStoreResult<Vec<AccountRecord>>;
+
     async fn load_account_usage(
         &self,
         range: TimeRange,
@@ -206,11 +230,27 @@ pub trait AccountStore:
         before: Option<&crate::model::quota_history::QuotaHistoryCursor>,
     ) -> AdminStoreResult<crate::model::quota_history::QuotaDocumentPage>;
 
-    /// 从同一数据库语句取得截止快照的累计用量和有界历史观测
+    /// 在同一快照内读取累计用量和有界观测，结果与输入窗口逐项对应
+    async fn load_quota_forecast_histories(
+        &self,
+        windows: &[AccountUsageWindowQuery],
+    ) -> AdminStoreResult<Vec<QuotaForecastHistory>>;
+
     async fn load_quota_forecast_history(
         &self,
         window: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<QuotaForecastHistory>;
+    ) -> AdminStoreResult<QuotaForecastHistory> {
+        self.load_quota_forecast_histories(std::slice::from_ref(window))
+            .await?
+            .pop()
+            .ok_or_else(|| {
+                AdminStoreError::new(
+                    AdminStoreErrorKind::Invalid,
+                    "quota forecast",
+                    "missing window history",
+                )
+            })
+    }
 
     async fn credential_details(
         &self,

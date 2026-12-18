@@ -7,6 +7,7 @@ import { getAccounts } from '@/api'
 import { usePagedQuery } from '@/composables/usePagedQuery'
 import { useTableSort } from '@/composables/useTableSort'
 import { accountColumns } from '../constants'
+import { isCurrentQuotaUpdate } from './useAccountInsights'
 
 export function useAccountsQuery() {
   const searchQuery = shallowRef('')
@@ -108,9 +109,12 @@ export function useAccountsQuery() {
   async function replaceAccount(updated: Account) {
     // 先取消旧查询并应用接口返回的账号，避免旧响应覆盖最新行数据。
     query.invalidate()
-    query.items.value = query.items.value.map(account => account.id === updated.id
-      ? updated
-      : account)
+    query.items.value = query.items.value.map((account) => {
+      // 刷新期间账号可能已换绑或收到更新的额度，旧响应只触发列表回读
+      if (account.id !== updated.id || (account.capabilities.quotaForecast && !isCurrentQuotaUpdate(account, updated)))
+        return account
+      return updated
+    })
 
     // 筛选、排序、概览和末页回退仍由回读校准，但不触发整表加载。
     if (!await query.execute({ background: true }))

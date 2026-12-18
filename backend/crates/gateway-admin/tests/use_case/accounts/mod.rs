@@ -38,20 +38,21 @@ use gateway_admin::{
         },
         observability::TimeRange,
         provider_credentials::{
-            AccountUsagePeriod, AuthorizationCommit, AuthorizationCommitGuard,
-            AuthorizationCredentialCommit, AuthorizationMutationTarget, AuthorizationStarted,
-            CompleteAuthorization, ConsumeProviderResetCredit, CredentialChange,
-            CredentialCommitGuard, CredentialDetails, CredentialExportScope,
-            CredentialImportCommit, CredentialImportResult, CredentialMutationResult,
-            CredentialRotationCommit, PendingAuthorizationMutation, PrepareCredentialImport,
-            PrepareCredentialRefresh, PrepareCredentialRotation, PreparedAuthorizationCommit,
-            PreparedAuthorizationCredential, PreparedCredentialCreate, PreparedCredentialImport,
-            PreparedCredentialRotation, PreparedCredentialRotationFacts, PreparedPluginAccountSave,
-            ProviderDocument, ProviderExport, ProviderExportCredentialInput, ProviderModels,
-            ProviderProfileActivityInsights, ProviderProfileStatistics,
-            ProviderProfileStatisticsSummary, ProviderQuota, ProviderQuotaReadRequest,
-            ProviderQuotaRequest, ProviderQuotaWindow, ProviderResetCreditResult,
-            ProviderSubscription, QuotaLocalUsageAttribution,
+            AccountInsightObservation, AccountInsightSnapshot, AccountInsights, AccountUsagePeriod,
+            AuthorizationCommit, AuthorizationCommitGuard, AuthorizationCredentialCommit,
+            AuthorizationMutationTarget, AuthorizationStarted, CompleteAuthorization,
+            ConsumeProviderResetCredit, CredentialChange, CredentialCommitGuard, CredentialDetails,
+            CredentialExportScope, CredentialImportCommit, CredentialImportResult,
+            CredentialMutationResult, CredentialRotationCommit, PendingAuthorizationMutation,
+            PrepareCredentialImport, PrepareCredentialRefresh, PrepareCredentialRotation,
+            PreparedAuthorizationCommit, PreparedAuthorizationCredential, PreparedCredentialCreate,
+            PreparedCredentialImport, PreparedCredentialRotation, PreparedCredentialRotationFacts,
+            PreparedPluginAccountSave, ProviderDocument, ProviderExport,
+            ProviderExportCredentialInput, ProviderModels, ProviderProfileActivityInsights,
+            ProviderProfileStatistics, ProviderProfileStatisticsSummary, ProviderQuota,
+            ProviderQuotaReadRequest, ProviderQuotaRequest, ProviderQuotaWindow,
+            ProviderResetCreditResult, ProviderResetCredits, ProviderSubscription,
+            QuotaLocalUsageAttribution,
         },
         quota_forecast::{QuotaForecastHistory, QuotaForecastUsage},
         settings::{
@@ -86,6 +87,7 @@ pub(super) struct FakeProviderAdmin {
     export_inputs: Mutex<Vec<ProviderExportCredentialInput>>,
     import_accounts: Mutex<Vec<(&'static str, &'static str)>>,
     quota_requests: Mutex<Vec<ProviderQuotaRequest>>,
+    quota_batches: Mutex<Vec<Vec<(String, bool)>>>,
     quota_started: tokio::sync::Notify,
     quota_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     quota: Mutex<ProviderQuota>,
@@ -99,6 +101,7 @@ pub(super) struct FakeProviderAdmin {
     reset_credit_query_gate: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
     profile_result: Mutex<Result<ProviderProfileStatistics, ProviderAdminErrorKind>>,
     subscription_result: Mutex<Result<Option<ProviderSubscription>, ProviderAdminErrorKind>>,
+    reset_credits_result: Mutex<Option<Result<ProviderResetCredits, ProviderAdminErrorKind>>>,
     personal_info_barrier: Mutex<Option<Arc<tokio::sync::Barrier>>>,
 }
 
@@ -123,6 +126,7 @@ impl FakeProviderAdmin {
             export_inputs: Mutex::new(Vec::new()),
             import_accounts: Mutex::new(vec![("acct_prepared", "oauth")]),
             quota_requests: Mutex::new(Vec::new()),
+            quota_batches: Mutex::default(),
             quota_started: tokio::sync::Notify::new(),
             quota_gate: Mutex::new(None),
             quota: Mutex::new(empty_quota()),
@@ -136,6 +140,7 @@ impl FakeProviderAdmin {
             reset_credit_query_gate: Mutex::new(None),
             profile_result: Mutex::new(Ok(empty_profile_statistics())),
             subscription_result: Mutex::new(Ok(None)),
+            reset_credits_result: Mutex::new(None),
             personal_info_barrier: Mutex::new(None),
         })
     }
@@ -526,6 +531,12 @@ impl ProviderAdmin for FakeProviderAdmin {
         requests: &[ProviderQuotaReadRequest<'_>],
     ) -> Vec<Result<ProviderQuota, ProviderAdminError>> {
         self.record("provider.read_quotas");
+        self.quota_batches.lock().unwrap().push(
+            requests
+                .iter()
+                .map(|request| (request.account.id.clone(), request.rolling_usage.is_some()))
+                .collect(),
+        );
         requests.iter().map(|_| self.quota_result()).collect()
     }
 
@@ -569,9 +580,13 @@ impl ProviderAdmin for FakeProviderAdmin {
             let _ = gate.await;
         }
 
+        if let Some(result) = self.reset_credits_result.lock().unwrap().clone() {
+            return result.map_err(ProviderAdminError::new);
+        }
         let credits = self.reset_credits.lock().unwrap().clone();
         Ok(
             gateway_admin::model::provider_credentials::ProviderResetCredits {
+                observed_at: Utc::now(),
                 available_count: credits.len() as u64,
                 credits,
             },
@@ -643,7 +658,27 @@ impl ProviderAdmin for FakeProviderAdmin {
     }
 }
 
+type SavedInsightObservations = BTreeMap<
+    (String, &'static str),
+    (
+        AccountRecord,
+        chrono::DateTime<Utc>,
+        AccountInsightObservation,
+    ),
+>;
+
+fn same_insight_identity(left: &AccountRecord, right: &AccountRecord) -> bool {
+    left.id == right.id
+        && left.created_at == right.created_at
+        && left.provider_kind == right.provider_kind
+        && left.authentication_kind == right.authentication_kind
+        && left.upstream_user_id == right.upstream_user_id
+        && left.upstream_account_id == right.upstream_account_id
+}
+
 pub(super) struct FakeAccountStore {
+    insights: Mutex<SavedInsightObservations>,
+    fail_prune_insights: Mutex<bool>,
     events: EventLog,
     accounts: Mutex<Vec<AccountRecord>>,
     account_after_probe: Mutex<Option<AccountRecord>>,
@@ -693,6 +728,8 @@ impl FakeAccountStore {
 
     pub(super) fn with_account(account: AccountRecord, events: EventLog) -> Arc<Self> {
         Arc::new(Self {
+            insights: Mutex::new(BTreeMap::new()),
+            fail_prune_insights: Mutex::new(false),
             events,
             accounts: Mutex::new(vec![account]),
             account_after_probe: Mutex::new(None),
@@ -821,6 +858,21 @@ impl AccountStore for FakeAccountStore {
             .cloned())
     }
 
+    async fn load_account_records(
+        &self,
+        ids: &[ProviderAccountId],
+    ) -> AdminStoreResult<Vec<gateway_admin::model::accounts::AccountRecord>> {
+        self.record("store.load_account_records");
+        Ok(self
+            .accounts
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|account| ids.iter().any(|id| id.as_str() == account.id))
+            .cloned()
+            .collect())
+    }
+
     async fn account_exists(&self, account_id: &str) -> AdminStoreResult<bool> {
         self.record("store.account_exists");
         Ok(self
@@ -829,6 +881,84 @@ impl AccountStore for FakeAccountStore {
             .expect("accounts")
             .iter()
             .any(|account| account.id == account_id))
+    }
+
+    async fn prune_orphan_account_insights(&self) -> AdminStoreResult<()> {
+        self.record("store.prune_orphan_account_insights");
+        if std::mem::take(&mut *self.fail_prune_insights.lock().unwrap()) {
+            return Err(store_unavailable());
+        }
+        let accounts = self.accounts.lock().unwrap();
+        self.insights
+            .lock()
+            .unwrap()
+            .retain(|(id, _), (stored, _, _)| {
+                accounts
+                    .iter()
+                    .any(|account| account.id == *id && account.created_at == stored.created_at)
+            });
+        Ok(())
+    }
+
+    async fn load_account_insights(
+        &self,
+        accounts: &[&AccountRecord],
+    ) -> AdminStoreResult<BTreeMap<String, AccountInsights>> {
+        let mut result = BTreeMap::<String, AccountInsights>::new();
+        for ((id, _), (stored, observed_at, observation)) in self.insights.lock().unwrap().iter() {
+            if !accounts
+                .iter()
+                .any(|account| account.id == *id && same_insight_identity(account, stored))
+            {
+                continue;
+            }
+            let target = result.entry(id.clone()).or_default();
+            match observation {
+                AccountInsightObservation::Subscription(value) => {
+                    target.subscription = Some(AccountInsightSnapshot {
+                        observed_at: *observed_at,
+                        value: value.clone(),
+                    })
+                }
+                AccountInsightObservation::ResetCredits(value) => {
+                    target.reset_credits = Some(AccountInsightSnapshot {
+                        observed_at: *observed_at,
+                        value: value.clone(),
+                    })
+                }
+            }
+        }
+        Ok(result)
+    }
+
+    async fn observe_account_insight(
+        &self,
+        account: &AccountRecord,
+        observed_at: chrono::DateTime<Utc>,
+        observation: &AccountInsightObservation,
+    ) -> AdminStoreResult<bool> {
+        if !self.accounts.lock().unwrap().iter().any(|current| {
+            same_insight_identity(current, account)
+                && current.credential_revision == account.credential_revision
+        }) {
+            return Ok(false);
+        }
+        let kind = match observation {
+            AccountInsightObservation::Subscription(_) => "subscription",
+            AccountInsightObservation::ResetCredits(_) => "reset_credits",
+        };
+        let key = (account.id.clone(), kind);
+        let mut insights = self.insights.lock().unwrap();
+        if insights.get(&key).is_some_and(|(stored, previous, _)| {
+            same_insight_identity(stored, account) && *previous > observed_at
+        }) {
+            return Ok(false);
+        }
+        insights.insert(key, (account.clone(), observed_at, observation.clone()));
+        if matches!(observation, AccountInsightObservation::ResetCredits(None)) {
+            self.record("store.invalidate_reset_credits");
+        }
+        Ok(true)
     }
 
     async fn list_plugin_accounts(
@@ -935,15 +1065,19 @@ impl AccountStore for FakeAccountStore {
         unreachable!("测试不读取历史额度文档")
     }
 
-    async fn load_quota_forecast_history(
+    async fn load_quota_forecast_histories(
         &self,
-        window: &AccountUsageWindowQuery,
-    ) -> AdminStoreResult<QuotaForecastHistory> {
+        windows: &[AccountUsageWindowQuery],
+    ) -> AdminStoreResult<Vec<QuotaForecastHistory>> {
+        self.record("store.load_quota_forecast_histories");
         self.quota_window_queries
             .lock()
             .unwrap()
-            .push(window.clone());
-        Ok(self.quota_forecast_history.lock().unwrap().clone())
+            .extend_from_slice(windows);
+        Ok(vec![
+            self.quota_forecast_history.lock().unwrap().clone();
+            windows.len()
+        ])
     }
 
     async fn credential_details(
@@ -2533,6 +2667,7 @@ async fn quota_forecast_and_refresh_require_their_own_account_capability() {
     let error = services.accounts().quota_forecast(&id).await.unwrap_err();
     assert_eq!(error.kind(), gateway_admin::model::AdminErrorKind::Invalid);
     assert!(provider.quota_requests.lock().unwrap().is_empty());
+    assert!(provider.quota_batches.lock().unwrap().is_empty());
     assert!(store.quota_window_queries().is_empty());
 
     *provider.capabilities.lock().unwrap() =
@@ -2544,10 +2679,10 @@ async fn quota_forecast_and_refresh_require_their_own_account_capability() {
     let error = services.accounts().quota(&id, true).await.unwrap_err();
     assert_eq!(error.kind(), gateway_admin::model::AdminErrorKind::Invalid);
     assert!(provider.quota_requests.lock().unwrap().is_empty());
+    assert!(provider.quota_batches.lock().unwrap().is_empty());
     services.accounts().quota_forecast(&id).await.unwrap();
-    let requests = provider.quota_requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(!requests[0].refresh);
+    assert!(provider.quota_requests().is_empty());
+    assert_eq!(provider.quota_batches.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -2615,10 +2750,96 @@ async fn quota_forecast_reads_raw_snapshot_and_limits_usage_to_observation_time(
     assert_eq!(queries.len(), 1);
     assert_eq!(queries[0].range.start, reset - TimeDelta::days(7));
     assert_eq!(queries[0].range.end, observed);
-    let requests = provider.quota_requests.lock().unwrap();
-    assert_eq!(requests.len(), 1);
-    assert!(!requests[0].refresh);
-    assert!(requests[0].rolling_usage.is_none());
+    assert!(provider.quota_requests().is_empty());
+    assert_eq!(
+        *provider.quota_batches.lock().unwrap(),
+        [vec![("acct_test".into(), false)]]
+    );
+}
+
+#[tokio::test]
+async fn quota_forecasts_share_local_reads_and_isolate_individual_failures() {
+    let log = events();
+    let provider = FakeProviderAdmin::new("openai", log.clone());
+    let now = Utc::now();
+    let mut quota = empty_quota();
+    quota.observed_at = Some(now);
+    quota.windows = vec![ProviderQuotaWindow {
+        upstream: None,
+        key: "week".to_owned(),
+        group: "shortTerm".to_owned(),
+        label: "周额度".to_owned(),
+        limit_id: None,
+        limit_name: None,
+        role: None,
+        local_usage_attribution: QuotaLocalUsageAttribution::AccountWide,
+        window_seconds: Some(7 * 86_400),
+        used_percent: Some(20.0),
+        reset_at: Some(now + TimeDelta::days(1)),
+        limit_reached: false,
+        local_usage: None,
+        provider_data: None,
+    }];
+    provider.set_quota(quota);
+    provider.fail_next_quota(ProviderAdminErrorKind::Unavailable);
+    let store = FakeAccountStore::new("openai", log.clone());
+    let ids = [
+        "acct_error",
+        "acct_ok",
+        "acct_missing",
+        "acct_key",
+        "acct_second",
+        "acct_third",
+    ]
+    .map(|id| ProviderAccountId::new(id).unwrap());
+    store.set_accounts(
+        ids.iter()
+            .rev()
+            .filter(|id| id.as_str() != "acct_missing")
+            .map(|id| {
+                let mut record = account_record("openai");
+                record.id = id.to_string();
+                record.created_at = now - TimeDelta::days(8);
+                if id.as_str() == "acct_key" {
+                    record.authentication_kind = "api_key".to_owned();
+                }
+                record
+            })
+            .collect(),
+    );
+    store.quota_forecast_history.lock().unwrap().usage = QuotaForecastUsage {
+        request_count: 10,
+        tokens: 1_000,
+        known_cost_count: 10,
+        ..Default::default()
+    };
+    let services = accounts_service(provider.clone(), store.clone()).await;
+    let reports = services.accounts().quota_forecasts(&ids).await.unwrap();
+    assert_eq!(reports.len(), ids.len());
+    use gateway_admin::model::AdminErrorKind;
+    for (i, kind) in [
+        (0, AdminErrorKind::Unavailable),
+        (2, AdminErrorKind::NotFound),
+        (3, AdminErrorKind::Invalid),
+    ] {
+        assert_eq!(reports[i].as_ref().unwrap_err().kind(), kind);
+    }
+    for i in [1, 4, 5] {
+        let report = reports[i].as_ref().unwrap();
+        assert_eq!(report.account_id, ids[i].as_str());
+        assert_eq!(report.forecasts[0].estimated_tokens, Some(5_000));
+    }
+    assert_eq!(
+        recorded(&log),
+        [
+            "store.load_account_records",
+            "provider.read_quotas",
+            "store.load_quota_forecast_histories",
+            "store.load_quota_forecast_histories"
+        ]
+    );
+    assert!(provider.quota_requests().is_empty());
+    assert_eq!(store.quota_window_queries().len(), 3);
 }
 
 #[tokio::test]
@@ -2638,7 +2859,8 @@ async fn quota_forecast_does_not_query_usage_without_a_current_snapshot() {
             .all(|item| item.estimated_tokens.is_none())
     );
     assert!(store.quota_window_queries().is_empty());
-    assert!(!provider.quota_requests.lock().unwrap()[0].refresh);
+    assert!(provider.quota_requests().is_empty());
+    assert_eq!(provider.quota_batches.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -3959,10 +4181,12 @@ async fn personal_info_should_query_both_parts_concurrently_once_on_every_reques
     assert_eq!(
         recorded(&events),
         [
+            "store.prune_orphan_account_insights",
             "store.load_account",
             "provider.profile_statistics",
             "provider.subscription",
             "store.load_account",
+            "store.prune_orphan_account_insights",
             "store.load_account",
             "provider.profile_statistics",
             "provider.subscription",
@@ -4011,20 +4235,164 @@ async fn personal_info_should_reject_missing_account_before_querying_provider() 
     let events = events();
     let provider = FakeProviderAdmin::new("openai", events.clone());
     let store = FakeAccountStore::new("openai", events.clone());
+    let account = store.accounts.lock().unwrap()[0].clone();
+    store
+        .observe_account_insight(
+            &account,
+            Utc::now(),
+            &AccountInsightObservation::Subscription(Some(personal_info_subscription())),
+        )
+        .await
+        .unwrap();
     store.set_accounts(Vec::new());
-    let services = accounts_service(provider, store).await;
+    let services = accounts_service(provider, store.clone()).await;
     let error = services
         .accounts()
         .personal_info(&ProviderAccountId::new("acct_test").unwrap())
         .await
         .unwrap_err();
     assert_eq!(error.kind(), gateway_admin::model::AdminErrorKind::NotFound);
-    assert_eq!(recorded(&events), ["store.load_account"]);
+    assert_eq!(
+        recorded(&events),
+        ["store.prune_orphan_account_insights", "store.load_account"]
+    );
+    assert!(store.insights.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn reset_credit_query_should_prune_orphans_before_rejecting_missing_account() {
+    let log = events();
+    let provider = FakeProviderAdmin::new("openai", log.clone());
+    let store = FakeAccountStore::new("openai", log.clone());
+    let account = store.accounts.lock().unwrap()[0].clone();
+    store
+        .observe_account_insight(
+            &account,
+            Utc::now(),
+            &AccountInsightObservation::ResetCredits(None),
+        )
+        .await
+        .unwrap();
+    store.set_accounts(Vec::new());
+    log.lock().unwrap().clear();
+    let services = accounts_service(provider, store.clone()).await;
+
+    let error = services
+        .accounts()
+        .reset_credits(
+            &context("missing-cards"),
+            ProviderAccountId::new("acct_test").unwrap(),
+        )
+        .await
+        .unwrap_err();
+
+    assert_eq!(error.kind(), gateway_admin::model::AdminErrorKind::NotFound);
+    assert_eq!(
+        recorded(&log),
+        ["store.prune_orphan_account_insights", "store.load_account"]
+    );
+    assert!(store.insights.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn explicit_insight_queries_should_prune_all_orphans_even_when_provider_queries_fail() {
+    for reset_cards in [false, true] {
+        let log = events();
+        let provider = FakeProviderAdmin::new("openai", log.clone());
+        *provider.profile_result.lock().unwrap() = Err(ProviderAdminErrorKind::BadGateway);
+        *provider.subscription_result.lock().unwrap() = Err(ProviderAdminErrorKind::Unavailable);
+        *provider.reset_credits_result.lock().unwrap() =
+            Some(Err(ProviderAdminErrorKind::Unavailable));
+        let store = FakeAccountStore::new("openai", log.clone());
+        let current = store.accounts.lock().unwrap()[0].clone();
+        let mut orphan = current.clone();
+        orphan.id = "acct_deleted".to_owned();
+        store.set_accounts(vec![current.clone(), orphan.clone()]);
+        store
+            .observe_account_insight(
+                &orphan,
+                Utc::now(),
+                &AccountInsightObservation::Subscription(Some(personal_info_subscription())),
+            )
+            .await
+            .unwrap();
+        store.set_accounts(vec![current]);
+        let services = accounts_service(provider, store.clone()).await;
+        let id = ProviderAccountId::new("acct_test").unwrap();
+
+        if reset_cards {
+            assert!(
+                services
+                    .accounts()
+                    .reset_credits(&context("failed-cards"), id)
+                    .await
+                    .is_err()
+            );
+        } else {
+            let info = services.accounts().personal_info(&id).await.unwrap();
+            assert!(info.profile.is_err());
+            assert!(info.subscription.is_none());
+        }
+
+        let recorded = recorded(&log);
+        assert_eq!(
+            recorded.first(),
+            Some(&"store.prune_orphan_account_insights")
+        );
+        assert_eq!(
+            recorded
+                .iter()
+                .filter(|event| **event == "store.prune_orphan_account_insights")
+                .count(),
+            1
+        );
+        assert!(store.insights.lock().unwrap().is_empty());
+    }
+}
+
+#[tokio::test]
+async fn explicit_insight_queries_should_keep_successful_results_when_cleanup_fails() {
+    for reset_cards in [false, true] {
+        let log = events();
+        let provider = FakeProviderAdmin::new("openai", log.clone());
+        let subscription = personal_info_subscription();
+        *provider.subscription_result.lock().unwrap() = Ok(Some(subscription.clone()));
+        *provider.reset_credits_result.lock().unwrap() = Some(Ok(ProviderResetCredits {
+            observed_at: Utc::now(),
+            available_count: 2,
+            credits: Vec::new(),
+        }));
+        let store = FakeAccountStore::new("openai", log.clone());
+        *store.fail_prune_insights.lock().unwrap() = true;
+        let services = accounts_service(provider, store).await;
+        let id = ProviderAccountId::new("acct_test").unwrap();
+
+        if reset_cards {
+            let credits = services
+                .accounts()
+                .reset_credits(&context("cleanup-failed-cards"), id)
+                .await
+                .unwrap();
+            assert_eq!(credits.available_count, 2);
+        } else {
+            let info = services.accounts().personal_info(&id).await.unwrap();
+            assert_eq!(info.profile.unwrap(), empty_profile_statistics());
+            assert_eq!(info.subscription, Some(subscription));
+        }
+
+        assert_eq!(
+            recorded(&log)
+                .iter()
+                .filter(|event| **event == "store.prune_orphan_account_insights")
+                .count(),
+            1
+        );
+    }
 }
 
 #[tokio::test]
 async fn personal_info_should_discard_results_when_account_changes_during_query() {
-    for change in 0..5 {
+    for change in 0..6 {
         let provider = FakeProviderAdmin::new("openai", events());
         let barrier = Arc::new(tokio::sync::Barrier::new(3));
         *provider.personal_info_barrier.lock().unwrap() = Some(barrier.clone());
@@ -4039,6 +4407,7 @@ async fn personal_info_should_discard_results_when_account_changes_during_query(
                 1 => accounts[0].upstream_account_id = Some("changed-account".to_owned()),
                 2 => accounts[0].upstream_user_id = Some("changed-user".to_owned()),
                 3 => accounts[0].provider_kind = ProviderKind::new("xai").unwrap(),
+                5 => accounts[0].created_at += TimeDelta::seconds(1),
                 _ => accounts.clear(),
             }
             store.set_accounts(accounts);
@@ -4406,5 +4775,224 @@ impl gateway_admin::ports::reset_credit_automation::ResetCreditAutomationStore
             self.record_context(context);
         }
         Ok(revision)
+    }
+}
+
+fn insights_list_query() -> AccountListQuery {
+    AccountListQuery {
+        page: 1,
+        page_size: gateway_admin::model::PageSize::new(20).unwrap(),
+        provider_kind: None,
+        group_filter: None,
+        search: None,
+        status: None,
+        sort: None,
+    }
+}
+
+#[tokio::test]
+async fn account_reads_should_restore_saved_insights_without_upstream_queries() {
+    let log = events();
+    let provider = FakeProviderAdmin::new("openai", log.clone());
+    let store = FakeAccountStore::new("openai", log.clone());
+    let subscription = personal_info_subscription();
+    *provider.subscription_result.lock().unwrap() = Ok(Some(subscription.clone()));
+    *provider.reset_credits_result.lock().unwrap() = Some(Ok(ProviderResetCredits {
+        observed_at: Utc::now(),
+        available_count: 2,
+        credits: Vec::new(),
+    }));
+    let services = accounts_service(provider.clone(), store.clone()).await;
+    let id = ProviderAccountId::new("acct_test").unwrap();
+    services.accounts().personal_info(&id).await.unwrap();
+    services
+        .accounts()
+        .reset_credits(&context("read-cards"), id.clone())
+        .await
+        .unwrap();
+    log.lock().unwrap().clear();
+
+    // 新服务实例只使用持久端口，模拟浏览器和应用状态同时重建
+    let restarted = accounts_service(provider, store).await;
+    let page = restarted
+        .accounts()
+        .list(insights_list_query())
+        .await
+        .unwrap();
+    let detail = restarted.accounts().quota(&id, false).await.unwrap();
+    for insights in [&page.items[0].insights, &detail.insights] {
+        assert_eq!(
+            insights.subscription.as_ref().unwrap().value.as_ref(),
+            Some(&subscription)
+        );
+        assert_eq!(
+            insights
+                .reset_credits
+                .as_ref()
+                .unwrap()
+                .value
+                .as_ref()
+                .unwrap()
+                .available_count,
+            2
+        );
+    }
+    assert!(!recorded(&log).iter().any(|event| matches!(
+        *event,
+        "provider.subscription"
+            | "provider.profile_statistics"
+            | "provider.reset_credits"
+            | "store.prune_orphan_account_insights"
+    )));
+}
+
+#[tokio::test]
+async fn account_reads_should_keep_rotated_identity_snapshots_and_isolate_recreated_ids() {
+    let provider = FakeProviderAdmin::new("openai", events());
+    let store = FakeAccountStore::new("openai", events());
+    let subscription = personal_info_subscription();
+    *provider.subscription_result.lock().unwrap() = Ok(Some(subscription.clone()));
+    let services = accounts_service(provider, store.clone()).await;
+    let id = ProviderAccountId::new("acct_test").unwrap();
+    services.accounts().personal_info(&id).await.unwrap();
+    let mut current = store.accounts.lock().unwrap()[0].clone();
+    current.credential_revision = revision(2);
+    store.set_accounts(vec![current.clone()]);
+
+    let rotated = services
+        .accounts()
+        .list(insights_list_query())
+        .await
+        .unwrap();
+    assert_eq!(
+        rotated.items[0]
+            .insights
+            .subscription
+            .as_ref()
+            .unwrap()
+            .value,
+        Some(subscription)
+    );
+
+    current.created_at += TimeDelta::seconds(1);
+    store.set_accounts(vec![current]);
+    let recreated = services
+        .accounts()
+        .list(insights_list_query())
+        .await
+        .unwrap();
+    assert!(recreated.items[0].insights.subscription.is_none());
+    assert_eq!(store.insights.lock().unwrap().len(), 1);
+    store.prune_orphan_account_insights().await.unwrap();
+    assert!(store.insights.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn failed_refreshes_should_keep_saved_data_and_successful_empty_results_should_clear_it() {
+    let provider = FakeProviderAdmin::new("openai", events());
+    let store = FakeAccountStore::new("openai", events());
+    *provider.subscription_result.lock().unwrap() = Ok(Some(personal_info_subscription()));
+    let services = accounts_service(provider.clone(), store).await;
+    let id = ProviderAccountId::new("acct_test").unwrap();
+    services.accounts().personal_info(&id).await.unwrap();
+    services
+        .accounts()
+        .reset_credits(&context("cards"), id.clone())
+        .await
+        .unwrap();
+    let before = services
+        .accounts()
+        .quota(&id, false)
+        .await
+        .unwrap()
+        .insights;
+    *provider.subscription_result.lock().unwrap() = Err(ProviderAdminErrorKind::Unavailable);
+    *provider.reset_credits_result.lock().unwrap() = Some(Err(ProviderAdminErrorKind::Unavailable));
+    let fallback = services.accounts().personal_info(&id).await.unwrap();
+    assert_eq!(
+        fallback.subscription,
+        before.subscription.as_ref().unwrap().value
+    );
+    assert!(
+        services
+            .accounts()
+            .reset_credits(&context("cards-fail"), id.clone())
+            .await
+            .is_err()
+    );
+    assert_eq!(
+        services
+            .accounts()
+            .quota(&id, false)
+            .await
+            .unwrap()
+            .insights,
+        before
+    );
+
+    *provider.subscription_result.lock().unwrap() = Ok(None);
+    services.accounts().personal_info(&id).await.unwrap();
+    assert!(
+        services
+            .accounts()
+            .quota(&id, false)
+            .await
+            .unwrap()
+            .insights
+            .subscription
+            .unwrap()
+            .value
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn consuming_a_card_should_invalidate_the_saved_inventory_even_when_result_is_unknown() {
+    for failure in [None, Some(ProviderAdminErrorKind::Ambiguous)] {
+        let log = events();
+        let provider = FakeProviderAdmin::new("openai", log.clone());
+        let services = accounts_service(
+            provider.clone(),
+            FakeAccountStore::new("openai", log.clone()),
+        )
+        .await;
+        let id = ProviderAccountId::new("acct_test").unwrap();
+        services
+            .accounts()
+            .reset_credits(&context("cards"), id.clone())
+            .await
+            .unwrap();
+        if let Some(kind) = failure {
+            provider.fail_next(kind);
+        }
+        log.lock().unwrap().clear();
+        let result = services
+            .accounts()
+            .consume_reset_credit(
+                &context("consume"),
+                ConsumeProviderResetCredit {
+                    account_id: id.clone(),
+                    credit_id: None,
+                    redeem_request_id: uuid::Uuid::parse_str(
+                        "8fbf302d-11df-4bd5-82e4-08e4b3df7874",
+                    )
+                    .unwrap(),
+                },
+            )
+            .await;
+        assert_eq!(result.is_err(), failure.is_some());
+        assert!(!recorded(&log).contains(&"store.prune_orphan_account_insights"));
+        assert!(
+            services
+                .accounts()
+                .quota(&id, false)
+                .await
+                .unwrap()
+                .insights
+                .reset_credits
+                .unwrap()
+                .value
+                .is_none()
+        );
     }
 }

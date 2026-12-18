@@ -38,7 +38,7 @@ where
         )
         .route(
             "/api/admin/accounts/quota-forecast",
-            get(account_quota_forecast::<S>),
+            get(account_quota_forecast::<S>).post(account_quota_forecasts::<S>),
         )
         .route(
             "/api/admin/accounts/profile-avatar",
@@ -428,6 +428,43 @@ where
             crate::time::TimePresenter::new(state.admin_services().timezone()),
         ))),
     ))
+}
+
+async fn account_quota_forecasts<S>(
+    _auth: AdminAuth,
+    State(state): State<S>,
+    AdminJson(request): AdminJson<wire::QuotaForecastRequest>,
+) -> Result<impl IntoResponse, AdminError>
+where
+    S: SessionState + Send + Sync,
+{
+    let ids = request.into_ids().map_err(map_wire_error)?;
+    let results = state
+        .admin_services()
+        .accounts()
+        .quota_forecasts(&ids)
+        .await
+        .map_err(map_service_error)?;
+    let time = crate::time::TimePresenter::new(state.admin_services().timezone());
+    let data = ids
+        .into_iter()
+        .zip(results)
+        .map(|(id, result)| match result {
+            Ok(report) => wire::QuotaForecastResult::Success {
+                account_id: id.to_string(),
+                report: (report, time).into(),
+            },
+            Err(error) => wire::QuotaForecastResult::Failure {
+                account_id: id.to_string(),
+                error: map_service_error(error)
+                    .into_batch_error()
+                    .1
+                    .message()
+                    .to_owned(),
+            },
+        })
+        .collect::<Vec<_>>();
+    Ok(AdminResponse::new(StatusCode::OK, AdminEnvelope::ok(data)))
 }
 
 async fn account_personal_info<S>(

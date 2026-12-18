@@ -77,7 +77,7 @@ export type {
 
 export {
   getAccountQuota,
-  getAccountQuotaForecast,
+  getAccountQuotaForecasts,
   refreshAccountQuota,
 } from './quota'
 
@@ -109,6 +109,8 @@ export type {
   AccountCapabilities,
   AccountCurrencyCost,
   AccountErrorReason,
+  AccountInsights,
+  AccountInsightSnapshot,
   AccountModelAccess,
   AccountModelUsage,
   AccountProtectionRule,

@@ -206,6 +206,9 @@
         "minutes": "{minutes} 分後"
       },
       "usageRate": "使用率",
+      "localTokens": "ローカルの累計トークン数",
+      "totalTokensFor": "{windowLabelDisplay}の合計トークン数",
+      "moreGroups": "ほかに {count} 件の利用枠グループがあります。アカウントを展開してご確認ください",
       "windows": {
         "fiveHour": "5 時間の利用枠",
         "daily": "日次利用枠",
@@ -217,7 +220,8 @@
         "days": "{duration} 日間の利用枠",
         "hours": "{duration} 時間の利用枠",
         "minutes": "{duration} 分間の利用枠"
-      }
+      },
+      "unavailableHelp": "上流の利用枠を確認できません。緑のバーは利用枠の残量を示すものではありません"
     },
     "account": "アカウント",
     "connectionTest": {
@@ -845,6 +849,30 @@
       "completed": "{count} 台のログアウトを確認しました",
       "requestUnconfirmed": "{message}\nログアウトを確認できないため、一覧を更新してご確認ください",
       "confirmAllTitle": "すべてのデバイスからログアウトしますか？"
+    },
+    "insights": {
+      "expiryUnknown": "有効期限不明",
+      "refreshSubscription": "サブスクリプション情報を更新",
+      "readSubscription": "サブスクリプション情報を取得",
+      "update": "更新",
+      "read": "取得",
+      "updateFailed": "更新失敗",
+      "readFailed": "取得失敗",
+      "lowSample": "サンプルが少なめです",
+      "incompleteData": "データに欠落があります",
+      "costHelp": "料金の詳細",
+      "partialCost": "一部の料金のみ",
+      "forecast": "予測",
+      "forecastHelp": "予測の詳細",
+      "resetCredits": "リセットカード",
+      "creditCount": "{count} 枚",
+      "notRead": "未取得",
+      "readResetCredits": "リセットカードを取得",
+      "operationPending": "操作の確認待ち",
+      "resetTimeHelp": "リセット日時：{resetAtDisplay}、残り時間は 1 時間未満を切り捨てて表示します",
+      "resetRemaining": "次のリセットまで {remaining}",
+      "quotaUsed": "{window} の使用率 {usedPercent}",
+      "accountPageRequired": "アカウント情報はアカウントページでのみ利用できます"
     }
   }
 }

@@ -2,6 +2,7 @@
 
 use crate::profile::{CodexDesktopReleaseSnapshot, CodexWireProfile};
 use crate::transport::{CodexProfileAvatar, CodexProfileStatistics};
+use chrono::Utc;
 use futures::TryStreamExt as _;
 use gateway_admin::model::observability::{DashboardDesktopRelease, DesktopReleaseStatus};
 use gateway_admin::model::provider_credentials::{
@@ -109,6 +110,7 @@ pub(super) fn project_reset_credits(
     credits: crate::transport::CodexRateLimitResetCredits,
 ) -> ProviderResetCredits {
     ProviderResetCredits {
+        observed_at: Utc::now(),
         available_count: credits.available_count,
         credits: credits
             .credits
